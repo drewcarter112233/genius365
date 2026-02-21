@@ -12,6 +12,7 @@ import {
 import {
   AlertTriangle,
   ChevronDown,
+  ExternalLink,
   Loader2,
   CheckCircle2,
   Wrench,
@@ -34,6 +35,12 @@ export function DevResetPasswordPanel({
   const [loading, setLoading] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const [success, setSuccess] = useState(false)
+
+  // Detect if using local Supabase (port 54321 indicates local)
+  const supabaseUrl = process.env.NEXT_PUBLIC_SUPABASE_URL || ""
+  const isLocalSupabase =
+    supabaseUrl.includes("localhost") || supabaseUrl.includes("127.0.0.1")
+  const inbucketUrl = "http://localhost:54324"
 
   const handleDirectReset = async (e: React.FormEvent) => {
     e.preventDefault()
@@ -72,7 +79,7 @@ export function DevResetPasswordPanel({
     }
   }
 
-  // Only render in development mode - returns null in production
+  // Only render in development mode
   if (process.env.NODE_ENV !== "development") {
     return null
   }
@@ -109,9 +116,136 @@ export function DevResetPasswordPanel({
                   Development Only
                 </p>
                 <p>
-                  This option is only available in development mode and won't
+                  These options are only available in development mode and won't
                   appear in production.
                 </p>
+              </div>
+            </div>
+
+            {/* Inbucket Link - Only show if local Supabase */}
+            {isLocalSupabase && (
+              <div className="space-y-2">
+                <Label className="text-xs text-muted-foreground flex items-center gap-2">
+                  <Mail className="h-3 w-3" />
+                  Local Email Inbox (Inbucket)
+                </Label>
+                <a
+                  href={inbucketUrl}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="flex items-center justify-between p-3 bg-blue-500/10 hover:bg-blue-500/20 border border-blue-500/30 rounded-md transition-colors"
+                >
+                  <div>
+                    <p className="text-sm font-medium text-blue-400">
+                      Open Inbucket
+                    </p>
+                    <p className="text-xs text-muted-foreground">
+                      View password reset emails here
+                    </p>
+                  </div>
+                  <ExternalLink className="h-4 w-4 text-blue-400" />
+                </a>
+              </div>
+            )}
+
+            {/* Supabase Dashboard Links - Only show if hosted Supabase */}
+            {!isLocalSupabase && (
+              <div className="space-y-3">
+                <Label className="text-xs text-muted-foreground flex items-center gap-2">
+                  <Mail className="h-3 w-3" />
+                  Hosted Supabase - Quick Links
+                </Label>
+                
+                {/* Extract project ref from Supabase URL */}
+                {(() => {
+                  const projectRef = supabaseUrl.match(/https:\/\/([^.]+)\.supabase\.co/)?.[1] || ""
+                  const dashboardBase = projectRef 
+                    ? `https://supabase.com/dashboard/project/${projectRef}`
+                    : "https://supabase.com/dashboard"
+                  
+                  return (
+                    <div className="space-y-2">
+                      {/* Auth Settings Link */}
+                      <a
+                        href={`${dashboardBase}/auth/templates`}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="flex items-center justify-between p-3 bg-emerald-500/10 hover:bg-emerald-500/20 border border-emerald-500/30 rounded-md transition-colors"
+                      >
+                        <div>
+                          <p className="text-sm font-medium text-emerald-400">
+                            Email Templates
+                          </p>
+                          <p className="text-xs text-muted-foreground">
+                            Check reset password email template
+                          </p>
+                        </div>
+                        <ExternalLink className="h-4 w-4 text-emerald-400" />
+                      </a>
+                      
+                      {/* URL Configuration Link */}
+                      <a
+                        href={`${dashboardBase}/auth/url-configuration`}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="flex items-center justify-between p-3 bg-blue-500/10 hover:bg-blue-500/20 border border-blue-500/30 rounded-md transition-colors"
+                      >
+                        <div>
+                          <p className="text-sm font-medium text-blue-400">
+                            URL Configuration
+                          </p>
+                          <p className="text-xs text-muted-foreground">
+                            Add localhost:3000 to redirect URLs
+                          </p>
+                        </div>
+                        <ExternalLink className="h-4 w-4 text-blue-400" />
+                      </a>
+
+                      {/* Auth Logs Link */}
+                      <a
+                        href={`${dashboardBase}/auth/users`}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="flex items-center justify-between p-3 bg-purple-500/10 hover:bg-purple-500/20 border border-purple-500/30 rounded-md transition-colors"
+                      >
+                        <div>
+                          <p className="text-sm font-medium text-purple-400">
+                            Auth Users
+                          </p>
+                          <p className="text-xs text-muted-foreground">
+                            View users & auth activity
+                          </p>
+                        </div>
+                        <ExternalLink className="h-4 w-4 text-purple-400" />
+                      </a>
+                    </div>
+                  )
+                })()}
+
+                {/* Troubleshooting tips */}
+                <div className="p-3 bg-muted/30 border border-border/50 rounded-md">
+                  <p className="text-xs font-medium text-muted-foreground mb-2">
+                    ⚠️ Common Issues:
+                  </p>
+                  <ul className="text-xs text-muted-foreground space-y-1">
+                    <li>• Check spam/junk folder for the email</li>
+                    <li>• Ensure <code className="bg-muted px-1 rounded">http://localhost:3000</code> is in Redirect URLs</li>
+                    <li>• Supabase sends from <code className="bg-muted px-1 rounded">noreply@mail.app.supabase.io</code></li>
+                    <li>• Pro plan: 4000 emails/month limit</li>
+                  </ul>
+                </div>
+              </div>
+            )}
+
+            {/* Divider */}
+            <div className="relative">
+              <div className="absolute inset-0 flex items-center">
+                <span className="w-full border-t border-border/50" />
+              </div>
+              <div className="relative flex justify-center text-xs uppercase">
+                <span className="bg-card/50 px-2 text-muted-foreground">
+                  Or reset directly
+                </span>
               </div>
             </div>
 
@@ -204,3 +338,4 @@ export function DevResetPasswordPanel({
     </div>
   )
 }
+
