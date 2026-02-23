@@ -30,13 +30,18 @@ export function StepVariables({
   // Get workspace custom variables
   const { customVariables: workspaceVariables, isLoading: isLoadingWorkspaceVars } = useWorkspaceCustomVariables()
 
-  // Get CSV variables (columns beyond standard fields)
+  // Get CSV variables (columns beyond standard fields and contact fields)
   const csvVariables = useMemo(() => {
     const standardNames = new Set(STANDARD_CAMPAIGN_VARIABLES.map((v) => v.name.toLowerCase()))
     const workspaceNames = new Set(workspaceVariables.map((v) => v.name.toLowerCase()))
+    // Standard contact DB fields that are already covered by standard variables
+    const standardContactFields = new Set(["phone_number", "customer_phone", "first_name", "last_name", "email", "company"])
     
     return (formData.csvColumnHeaders || [])
-      .filter((col) => !standardNames.has(col.toLowerCase()) && !workspaceNames.has(col.toLowerCase()))
+      .filter((col) => {
+        const lower = col.toLowerCase()
+        return !standardNames.has(lower) && !workspaceNames.has(lower) && !standardContactFields.has(lower)
+      })
       .map((col) => ({
         csv_column: col,
         placeholder: `{{${col}}}`,
