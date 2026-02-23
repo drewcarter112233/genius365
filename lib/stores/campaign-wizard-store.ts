@@ -109,7 +109,7 @@ export type CampaignWizardStore = WizardState & WizardActions
 
 const DEFAULT_BUSINESS_HOURS: BusinessHoursConfig = {
   enabled: true,
-  timezone: "America/New_York",
+  timezone: "Australia/Melbourne",
   schedule: {
     monday: [{ start: "09:00", end: "20:00" }],
     tuesday: [{ start: "09:00", end: "20:00" }],

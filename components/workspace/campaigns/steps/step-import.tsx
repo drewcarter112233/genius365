@@ -32,6 +32,7 @@ import {
   Sparkles,
   Bot,
   Building2,
+  Table2,
 } from "lucide-react"
 import type { CreateRecipientInput } from "@/types/database.types"
 import type { WizardFormData } from "@/lib/stores/campaign-wizard-store"
@@ -47,7 +48,7 @@ interface StepImportProps {
 // Standard field mappings - Core fields for voice AI campaigns
 // These are the essential contact fields that map to database columns
 const STANDARD_FIELDS = [
-  { key: "phone_number", label: "Phone Number", required: true, isCustom: false },
+  { key: "customer_phone", label: "Customer Phone", required: true, isCustom: false },
   { key: "first_name", label: "First Name", required: false, isCustom: false },
   { key: "last_name", label: "Last Name", required: false, isCustom: false },
   { key: "email", label: "Email", required: false, isCustom: false },
@@ -151,6 +152,26 @@ export const StepImport = memo(function StepImport({ formData, updateMultipleFie
     return fields
   }, [agentCustomVariables, workspaceVariables, csvData])
 
+  // CSV custom columns that aren't covered by standard fields, agent vars, or workspace vars
+  const csvCustomColumns = useMemo(() => {
+    if (csvData.length === 0) return []
+    const headers = csvData[0] || []
+    const standardKeys = new Set<string>(STANDARD_FIELDS.map(f => f.key))
+    const agentKeys = new Set(agentCustomVariables.map(v => v.name))
+    const workspaceKeys = new Set(workspaceVariables.map(v => v.name))
+
+    return headers
+      .map(header => {
+        const normalizedKey = header.toLowerCase().replace(/[\s-]/g, "_")
+        return { key: normalizedKey, label: header }
+      })
+      .filter(col =>
+        !standardKeys.has(col.key) &&
+        !agentKeys.has(col.key) &&
+        !workspaceKeys.has(col.key)
+      )
+  }, [csvData, agentCustomVariables, workspaceVariables])
+
   // Analyze data quality
   const dataQualityReport = useMemo((): DataQualityReport | null => {
     if (formData.recipients.length === 0) return null
@@ -238,8 +259,8 @@ export const StepImport = memo(function StepImport({ formData, updateMultipleFie
       let mappedTo: FieldKey = "skip"
 
       // First check standard fields
-      if (["phone", "phonenumber", "mobile", "cell", "telephone"].includes(lowerHeader)) {
-        mappedTo = "phone_number"
+      if (["phone", "phonenumber", "mobile", "cell", "telephone", "customerphone", "customerphonenumber"].includes(lowerHeader)) {
+        mappedTo = "customer_phone"
       } else if (["firstname", "first", "fname", "givenname"].includes(lowerHeader)) {
         mappedTo = "first_name"
       } else if (["lastname", "last", "lname", "surname", "familyname"].includes(lowerHeader)) {
@@ -338,9 +359,9 @@ export const StepImport = memo(function StepImport({ formData, updateMultipleFie
     const dataRows = csvData.slice(1)
 
     // Find phone column index
-    const phoneColumnIndex = columnMappings.findIndex((m) => m.mappedTo === "phone_number")
+    const phoneColumnIndex = columnMappings.findIndex((m) => m.mappedTo === "customer_phone")
     if (phoneColumnIndex === -1) {
-      setParseError("Please map a column to Phone Number")
+      setParseError("Please map a column to Customer Phone")
       return
     }
 
@@ -376,7 +397,7 @@ export const StepImport = memo(function StepImport({ formData, updateMultipleFie
           case "company":
             recipient.company = value
             break
-          case "phone_number":
+          case "customer_phone":
           case "skip":
             // Already handled or skip
             break
@@ -409,11 +430,11 @@ export const StepImport = memo(function StepImport({ formData, updateMultipleFie
   }, [csvData, columnMappings, file, updateMultipleFields])
 
   const downloadTemplate = () => {
-    // Template with standard fields + example custom variables for personalization
-    const template = `phone_number,first_name,last_name,email,company,product_interest,appointment_date,account_balance
-+14155551234,John,Doe,john@example.com,Acme Inc,Solar Panels,January 25 2026,$1250.00
-+14155555678,Jane,Smith,jane@example.com,Tech Corp,Home Security,January 26 2026,$850.00
-+14155559012,Mike,Johnson,mike@example.com,Global LLC,Smart Thermostat,January 27 2026,$2100.00`
+    const template = `customer_phone,first_name,last_name,email,company,reason_for_call,priority,region
++14155551234,John,Doe,john@example.com,Acme Inc,Product demo,high,California
++14155555678,Jane,Smith,jane@example.com,Tech Corp,Follow-up,medium,New York
++14155559012,Mike,Johnson,mike@example.com,Global LLC,Renewal reminder,low,Texas
++442071234567,Sarah,Williams,sarah@example.com,Euro Solutions,New inquiry,high,London`
     const blob = new Blob([template], { type: "text/csv" })
     const url = URL.createObjectURL(blob)
     const a = document.createElement("a")
@@ -475,7 +496,7 @@ export const StepImport = memo(function StepImport({ formData, updateMultipleFie
               <p className="font-medium text-foreground mb-1">Standard Fields</p>
               <ul className="space-y-0.5">
                 <li>
-                  • <code className="bg-muted px-1 rounded">phone_number</code> (required)
+                  • <code className="bg-muted px-1 rounded">customer_phone</code> (required)
                 </li>
                 <li>
                   • <code className="bg-muted px-1 rounded">first_name</code>,{" "}
@@ -494,7 +515,7 @@ export const StepImport = memo(function StepImport({ formData, updateMultipleFie
                   • Add any custom columns for personalization
                 </li>
                 <li>
-                  • Map to agent or workspace variables
+                  • Auto-detected and mapped during import
                 </li>
                 <li>
                   • Use in prompts as{" "}
@@ -593,7 +614,7 @@ export const StepImport = memo(function StepImport({ formData, updateMultipleFie
                                 )}
                               </div>
                               {agentCustomVariables.map((variable) => (
-                                <SelectItem key={variable.id} value={variable.name}>
+                                <SelectItem key={`agent-${variable.id}`} value={variable.name}>
                                   {variable.name}
                                   {variable.description && (
                                     <span className="text-muted-foreground ml-1 text-xs">
@@ -614,13 +635,29 @@ export const StepImport = memo(function StepImport({ formData, updateMultipleFie
                                 Workspace Variables
                               </div>
                               {workspaceVariables.map((variable) => (
-                                <SelectItem key={variable.id} value={variable.name}>
+                                <SelectItem key={`ws-${variable.id}`} value={variable.name}>
                                   {variable.name}
                                   {variable.description && (
                                     <span className="text-muted-foreground ml-1 text-xs">
                                       ({variable.description})
                                     </span>
                                   )}
+                                </SelectItem>
+                              ))}
+                            </>
+                          )}
+
+                          {/* CSV Custom Columns (auto-detected from CSV headers) */}
+                          {csvCustomColumns.length > 0 && (
+                            <>
+                              <SelectSeparator />
+                              <div className="px-2 py-1.5 text-xs font-semibold text-muted-foreground flex items-center gap-1">
+                                <Table2 className="h-3 w-3" />
+                                CSV Custom Columns
+                              </div>
+                              {csvCustomColumns.map((col) => (
+                                <SelectItem key={`csv-${col.key}`} value={col.key}>
+                                  {col.label}
                                 </SelectItem>
                               ))}
                             </>

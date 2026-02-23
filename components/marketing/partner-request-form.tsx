@@ -9,7 +9,18 @@ import { Textarea } from "@/components/ui/textarea"
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card"
 import { Badge } from "@/components/ui/badge"
 import { RadioGroup, RadioGroupItem } from "@/components/ui/radio-group"
-import { Loader2, CheckCircle2, ArrowRight, ArrowLeft, AlertCircle, Upload, X, Globe, Package, Building2 } from "lucide-react"
+import {
+  Loader2,
+  CheckCircle2,
+  ArrowRight,
+  ArrowLeft,
+  AlertCircle,
+  Upload,
+  X,
+  Globe,
+  Package,
+  Building2,
+} from "lucide-react"
 import { HexColorPicker } from "react-colorful"
 import { toast } from "sonner"
 import { createPartnerRequestSchema } from "@/types/database.types"
@@ -129,7 +140,7 @@ export function PartnerRequestForm({
     setCheckingSubdomain(true)
     try {
       const res = await fetch(
-        `/api/partner-requests/check-subdomain?subdomain=${encodeURIComponent(subdomain)}`
+        `/api/partner-requests/check-subdomain?subdomain=${encodeURIComponent(subdomain)}`,
       )
       const data = await res.json()
       setSubdomainAvailable(data.available)
@@ -370,7 +381,8 @@ export function PartnerRequestForm({
           </p>
           <div className="space-y-4">
             <p className="text-sm text-muted-foreground">
-              We will send a confirmation email to <strong>{formData.contact_email}</strong> once your request is approved.
+              We will send a confirmation email to <strong>{formData.contact_email}</strong> once
+              your request is approved.
             </p>
             {selectedPlan && (
               <div className="bg-primary/5 rounded-lg p-4 inline-block">
@@ -382,7 +394,9 @@ export function PartnerRequestForm({
               </div>
             )}
             <div className="bg-muted rounded-lg p-4 inline-block">
-              <p className="text-sm text-muted-foreground mb-1">After approval, your platform will be at:</p>
+              <p className="text-sm text-muted-foreground mb-1">
+                After approval, your platform will be at:
+              </p>
               <Badge variant="outline" className="font-mono text-base px-3 py-1">
                 <Globe className="h-4 w-4 mr-2" />
                 {fullUrl}
@@ -406,7 +420,11 @@ export function PartnerRequestForm({
         <CardTitle>Request White-Label Partnership</CardTitle>
         <CardDescription>
           Step {step} of 3 -{" "}
-          {step === 1 ? "Company & Contact" : step === 2 ? "Business Details & Plan" : "Domain & Branding"}
+          {step === 1
+            ? "Company & Contact"
+            : step === 2
+              ? "Business Details & Plan"
+              : "Domain & Branding"}
         </CardDescription>
 
         {/* Progress Bar */}
@@ -563,7 +581,9 @@ export function PartnerRequestForm({
                             ) : (
                               <>
                                 ${plan.monthlyPrice}
-                                <span className="text-sm font-normal text-muted-foreground">/mo</span>
+                                <span className="text-sm font-normal text-muted-foreground">
+                                  /mo
+                                </span>
                               </>
                             )}
                           </span>
@@ -574,7 +594,8 @@ export function PartnerRequestForm({
                         <div className="flex items-center gap-4 text-sm text-muted-foreground pt-1">
                           <span className="flex items-center gap-1">
                             <Building2 className="h-4 w-4" />
-                            {plan.maxWorkspaces === -1 ? "Unlimited" : plan.maxWorkspaces} workspaces
+                            {plan.maxWorkspaces === -1 ? "Unlimited" : plan.maxWorkspaces}{" "}
+                            workspaces
                           </span>
                         </div>
                       </div>
@@ -594,7 +615,7 @@ export function PartnerRequestForm({
         {step === 3 && (
           <div className="space-y-6">
             {/* Platform URL Preview */}
-            <div className="bg-gradient-to-r from-primary/5 to-primary/10 border border-primary/20 rounded-lg p-5">
+            <div className="bg-linear-to-r from-primary/5 to-primary/10 border border-primary/20 rounded-lg p-5">
               <div className="flex items-center gap-2 mb-3">
                 <Globe className="h-5 w-5 text-primary" />
                 <Label className="text-base font-semibold">Your Platform URL</Label>
@@ -608,7 +629,9 @@ export function PartnerRequestForm({
                   className="font-mono max-w-[200px]"
                 />
                 <span className="text-lg font-mono text-muted-foreground">.{platformDomain}</span>
-                {checkingSubdomain && <Loader2 className="h-4 w-4 animate-spin text-muted-foreground" />}
+                {checkingSubdomain && (
+                  <Loader2 className="h-4 w-4 animate-spin text-muted-foreground" />
+                )}
                 {subdomainAvailable === true && !checkingSubdomain && (
                   <CheckCircle2 className="h-5 w-5 text-green-500" />
                 )}
