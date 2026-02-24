@@ -1,6 +1,7 @@
 import { NextRequest } from "next/server"
 import { getWorkspaceContext } from "@/lib/api/workspace-auth"
 import { apiResponse, apiError, unauthorized, forbidden, serverError } from "@/lib/api/helpers"
+import { CacheInvalidation } from "@/lib/cache"
 import { z } from "zod"
 
 interface RouteContext {
@@ -8,7 +9,7 @@ interface RouteContext {
 }
 
 const updateMemberSchema = z.object({
-  role: z.enum(["owner", "admin", "member", "viewer"]).optional(),
+  role: z.enum(["owner", "admin", "member", "viewer"]),
 })
 
 /**
@@ -76,18 +77,28 @@ export async function PATCH(request: NextRequest, { params }: RouteContext) {
       }
     }
 
-    // Update the role
-    const { error: updateError } = await ctx.adminClient
+    // Update the role, scoped to workspace for safety
+    const { data: updated, error: updateError } = await ctx.adminClient
       .from("workspace_members")
       .update({ role, updated_at: new Date().toISOString() })
       .eq("id", memberId)
+      .eq("workspace_id", ctx.workspace.id)
+      .select("id, role")
 
     if (updateError) {
       console.error("Update member role error:", updateError)
       return serverError()
     }
 
-    return apiResponse({ success: true, role })
+    if (!updated || updated.length === 0 || !updated[0]) {
+      return apiError("Failed to update member role. No matching record found.", 404)
+    }
+
+    // Invalidate server-side auth cache for the affected user so their
+    // next request sees the updated role (covers page refresh + re-login)
+    await CacheInvalidation.invalidateUserAuth(member.user_id, ctx.partner.id).catch(() => {})
+
+    return apiResponse({ success: true, role: updated[0].role })
   } catch (error) {
     console.error("PATCH /api/w/[slug]/members/[id] error:", error)
     return serverError()

@@ -2,7 +2,7 @@ import { createClient } from "@/lib/supabase/server"
 import { createAdminClient } from "@/lib/supabase/admin"
 import { getPartnerFromHost, type ResolvedPartner } from "./partner"
 import { logger } from "@/lib/logger"
-import { cache } from "@/lib/cache"
+import { cache, CacheKeys } from "@/lib/cache"
 import type {
   PartnerAuthUser,
   AccessibleWorkspace,
@@ -74,7 +74,7 @@ export async function getPartnerAuthContext(): Promise<PartnerAuthContext | null
     const adminClient = createAdminClient()
     
     // Generate cache key for this user/partner combination
-    const cacheKey = `auth_context:${authUser.id}:${partner.id}`
+    const cacheKey = CacheKeys.authContext(authUser.id, partner.id)
     
     // Check cache first (for workspace/membership data only, not the full context)
     const cachedData = await cache.get<{

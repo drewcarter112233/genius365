@@ -116,14 +116,22 @@ export function useUpdateWorkspaceMemberRole() {
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ role }),
       })
+
+      const json = await res.json()
+
       if (!res.ok) {
-        const error = await res.json()
-        throw new Error(error.error || "Failed to update role")
+        throw new Error(json.error || "Failed to update role")
       }
-      return res.json()
+
+      if (!json.data?.success) {
+        throw new Error("Role update did not complete successfully")
+      }
+
+      return json
     },
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ["workspace-members", workspaceSlug] })
+      queryClient.invalidateQueries({ queryKey: ["auth-context"] })
     },
   })
 }
