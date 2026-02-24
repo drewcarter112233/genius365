@@ -16,6 +16,7 @@ export {
   getValidAccessToken,
   listCalendars,
   createCalendar,
+  findCalendarByName,
   deleteCalendar,
   getEvents,
   createEvent,

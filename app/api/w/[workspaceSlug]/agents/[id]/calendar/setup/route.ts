@@ -9,6 +9,7 @@ import { createAdminClient } from '@/lib/supabase/admin'
 import { 
   getValidAccessToken, 
   createCalendar,
+  findCalendarByName,
   decrypt 
 } from '@/lib/integrations/calendar'
 
@@ -145,13 +146,13 @@ export async function POST(request: NextRequest, { params }: RouteParams) {
         client_secret: credential.client_secret ? decrypt(credential.client_secret) : '',
         token_expiry: credential.token_expiry,
       },
-      async (newToken, expiry) => {
+      async (encryptedToken, expiry) => {
         // Update token in database
-        const { encrypt } = await import('@/lib/integrations/calendar')
+        // Note: token is already encrypted by getValidAccessToken before calling this callback
         await supabase
           .from('google_calendar_credentials')
           .update({
-            access_token: encrypt(newToken),
+            access_token: encryptedToken,
             token_expiry: expiry.toISOString(),
             last_used_at: new Date().toISOString(),
           })
@@ -171,8 +172,10 @@ export async function POST(request: NextRequest, { params }: RouteParams) {
     // 5. Get or create calendar
     let calendarId: string
     let calendarName: string
+    let calendarWasReused = false
 
     if (use_existing_calendar && existing_calendar_id) {
+      calendarWasReused = true
       // Use an existing calendar from the workspace
       calendarId = existing_calendar_id
       calendarName = existing_calendar_name || generateCalendarName(ctx.workspace.name, agent.name)
@@ -180,22 +183,69 @@ export async function POST(request: NextRequest, { params }: RouteParams) {
     } else {
       // Create a new Google Calendar with format: workspacename-agentname
       calendarName = generateCalendarName(ctx.workspace.name, agent.name)
-      const calendarResult = await createCalendar(
-        accessToken,
-        calendarName,
-        timezone,
-        `Appointments calendar for AI agent: ${agent.name} in workspace: ${ctx.workspace.name}`
-      )
-
-      if (!calendarResult.success || !calendarResult.data) {
-        return NextResponse.json(
-          { error: calendarResult.error || 'Failed to create Google Calendar' },
-          { status: 500 }
+      
+      console.log(`[CalendarSetup] Attempting to create/find calendar:`, {
+        workspaceName: ctx.workspace.name,
+        agentName: agent.name,
+        generatedCalendarName: calendarName,
+        agentId,
+      })
+      
+      // Check if a calendar with this name already exists in Google Calendar
+      const existingCalendarResult = await findCalendarByName(accessToken, calendarName)
+      
+      console.log(`[CalendarSetup] findCalendarByName result:`, {
+        success: existingCalendarResult.success,
+        hasData: !!existingCalendarResult.data,
+        error: existingCalendarResult.error,
+        foundCalendarId: existingCalendarResult.data?.id,
+      })
+      
+      if (existingCalendarResult.success && existingCalendarResult.data) {
+        // Calendar with this name exists in Google - check if it's used by another agent
+        const existingGoogleCalendarId = existingCalendarResult.data.id
+        
+        const { data: calendarInUse } = await supabase
+          .from('agent_calendar_configs')
+          .select('id, agent_id')
+          .eq('calendar_id', existingGoogleCalendarId)
+          .neq('agent_id', agentId) // Exclude current agent (in case of re-setup)
+          .single()
+        
+        if (calendarInUse) {
+          // Calendar is used by another agent - return error
+          console.log(`[CalendarSetup] Calendar "${calendarName}" already exists and is used by another agent`)
+          return NextResponse.json(
+            { 
+              error: `A calendar named "${calendarName}" already exists and is being used by another agent. You cannot create another one, but you can switch to an existing calendar.` 
+            },
+            { status: 400 }
+          )
+        }
+        
+        // Calendar exists but is orphaned (not used by any agent) - reuse it
+        console.log(`[CalendarSetup] Reusing orphaned calendar "${calendarName}" (ID: ${existingGoogleCalendarId}) for agent ${agentId}`)
+        calendarId = existingGoogleCalendarId
+        calendarWasReused = true
+      } else {
+        // No calendar with this name exists - create a new one
+        const calendarResult = await createCalendar(
+          accessToken,
+          calendarName,
+          timezone,
+          `Appointments calendar for AI agent: ${agent.name} in workspace: ${ctx.workspace.name}`
         )
-      }
 
-      calendarId = calendarResult.data.id
-      console.log(`[CalendarSetup] Created new calendar for agent ${agentId}:`, calendarId, 'with name:', calendarName)
+        if (!calendarResult.success || !calendarResult.data) {
+          return NextResponse.json(
+            { error: calendarResult.error || 'Failed to create Google Calendar' },
+            { status: 500 }
+          )
+        }
+
+        calendarId = calendarResult.data.id
+        console.log(`[CalendarSetup] Created new calendar for agent ${agentId}:`, calendarId, 'with name:', calendarName)
+      }
     }
 
     const newCalendarId = calendarId
@@ -241,16 +291,20 @@ export async function POST(request: NextRequest, { params }: RouteParams) {
       )
     }
 
-    console.log('[CalendarSetup] Successfully created calendar for agent:', {
+    console.log('[CalendarSetup] Successfully configured calendar for agent:', {
       agentId,
       agentName: agent.name,
       calendarId: newCalendarId,
       calendarName,
+      wasReused: calendarWasReused,
     })
 
     return NextResponse.json({
       success: true,
-      message: 'Calendar created and configured successfully',
+      message: calendarWasReused 
+        ? 'Calendar already exists. Connected to existing calendar.'
+        : 'Calendar created and configured successfully',
+      wasReused: calendarWasReused,
       data: {
         calendar_id: newCalendarId,
         calendar_name: calendarName,

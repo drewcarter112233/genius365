@@ -7,6 +7,7 @@ import { createAdminClient } from '@/lib/supabase/admin'
 import { 
   getValidAccessToken, 
   createCalendar,
+  findCalendarByName,
   decrypt,
   encrypt,
   DecryptionError
@@ -170,12 +171,13 @@ export async function setupAgentCalendar(params: SetupAgentCalendarParams): Prom
         client_secret: decryptedCredentials.client_secret,
         token_expiry: credential.token_expiry,
       },
-      async (newToken, expiry) => {
+      async (encryptedToken, expiry) => {
         // Update token in database
+        // Note: token is already encrypted by getValidAccessToken before calling this callback
         await supabase
           .from('google_calendar_credentials')
           .update({
-            access_token: encrypt(newToken),
+            access_token: encryptedToken,
             token_expiry: expiry.toISOString(),
             last_used_at: new Date().toISOString(),
           })
@@ -212,24 +214,68 @@ export async function setupAgentCalendar(params: SetupAgentCalendarParams): Prom
       // Create a new secondary calendar (email notifications won't work)
       // Calendar name format: workspacename-agentname
       calendarName = generateCalendarName(workspaceName, agentName)
-      const calendarResult = await createCalendar(
-        accessToken,
-        calendarName,
-        timezone,
-        `Appointments calendar for AI agent: ${agentName} in workspace: ${workspaceName}`
-      )
-
-      if (!calendarResult.success || !calendarResult.data) {
-        console.error(`[CalendarSetup] Failed to create calendar:`, calendarResult.error)
-        return {
-          success: false,
-          error: calendarResult.error || 'Failed to create Google Calendar'
+      
+      console.log(`[CalendarSetup] Attempting to create/find calendar:`, {
+        workspaceName,
+        agentName,
+        generatedCalendarName: calendarName,
+        agentId,
+      })
+      
+      // Check if a calendar with this name already exists in Google Calendar
+      const existingCalendarResult = await findCalendarByName(accessToken, calendarName)
+      
+      console.log(`[CalendarSetup] findCalendarByName result:`, {
+        success: existingCalendarResult.success,
+        hasData: !!existingCalendarResult.data,
+        error: existingCalendarResult.error,
+        foundCalendarId: existingCalendarResult.data?.id,
+      })
+      
+      if (existingCalendarResult.success && existingCalendarResult.data) {
+        // Calendar with this name exists in Google - check if it's used by another agent
+        const existingGoogleCalendarId = existingCalendarResult.data.id
+        
+        const { data: calendarInUse } = await supabase
+          .from('agent_calendar_configs')
+          .select('id, agent_id')
+          .eq('calendar_id', existingGoogleCalendarId)
+          .neq('agent_id', agentId) // Exclude current agent (in case of re-setup)
+          .single()
+        
+        if (calendarInUse) {
+          // Calendar is used by another agent - return error
+          console.log(`[CalendarSetup] Calendar "${calendarName}" already exists and is used by another agent`)
+          return {
+            success: false,
+            error: `A calendar named "${calendarName}" already exists and is being used by another agent. You cannot create another one, but you can switch to an existing calendar.`
+          }
         }
-      }
+        
+        // Calendar exists but is orphaned (not used by any agent) - reuse it
+        console.log(`[CalendarSetup] Reusing orphaned calendar "${calendarName}" (ID: ${existingGoogleCalendarId}) for agent ${agentId}`)
+        calendarId = existingGoogleCalendarId
+      } else {
+        // No calendar with this name exists - create a new one
+        const calendarResult = await createCalendar(
+          accessToken,
+          calendarName,
+          timezone,
+          `Appointments calendar for AI agent: ${agentName} in workspace: ${workspaceName}`
+        )
 
-      calendarId = calendarResult.data.id
-      console.log(`[CalendarSetup] Created secondary calendar for agent ${agentId}:`, calendarId, 'with name:', calendarName)
-      console.warn(`[CalendarSetup] Note: Secondary calendars do not send email notifications`)
+        if (!calendarResult.success || !calendarResult.data) {
+          console.error(`[CalendarSetup] Failed to create calendar:`, calendarResult.error)
+          return {
+            success: false,
+            error: calendarResult.error || 'Failed to create Google Calendar'
+          }
+        }
+
+        calendarId = calendarResult.data.id
+        console.log(`[CalendarSetup] Created secondary calendar for agent ${agentId}:`, calendarId, 'with name:', calendarName)
+        console.warn(`[CalendarSetup] Note: Secondary calendars do not send email notifications`)
+      }
     }
 
     const newCalendarId = calendarId
