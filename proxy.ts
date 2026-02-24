@@ -1,11 +1,31 @@
 import { type NextRequest, NextResponse } from "next/server"
 import { updateSession } from "@/lib/supabase/middleware"
-import { createClient } from "@supabase/supabase-js"
+import { createClient, type SupabaseClient } from "@supabase/supabase-js"
 
 // In-memory cache for partner resolution to avoid redundant API calls
-// TTL: 60 seconds, cleared on each deployment
+// TTL: 60 seconds for successful lookups, 15 seconds for failures
 const partnerCache = new Map<string, { data: { is_platform_partner: boolean } | null; timestamp: number }>()
-const PARTNER_CACHE_TTL = 60 * 1000 // 60 seconds
+const PARTNER_CACHE_TTL = 60 * 1000
+const PARTNER_CACHE_NEGATIVE_TTL = 15 * 1000
+
+const isDev = process.env.NODE_ENV === "development"
+const PROXY_QUERY_TIMEOUT_MS = isDev ? 4000 : 8000
+
+// Singleton Supabase admin client for proxy (avoids re-creating per request)
+let _proxySupabaseClient: SupabaseClient | null = null
+function getProxySupabaseClient(): SupabaseClient | null {
+  if (_proxySupabaseClient) return _proxySupabaseClient
+
+  const supabaseUrl = process.env.NEXT_PUBLIC_SUPABASE_URL
+  const supabaseServiceKey = process.env.SUPABASE_SERVICE_ROLE_KEY
+  if (!supabaseUrl || !supabaseServiceKey) return null
+
+  _proxySupabaseClient = createClient(supabaseUrl, supabaseServiceKey, {
+    auth: { persistSession: false, autoRefreshToken: false },
+    global: { fetch: (url, init) => fetch(url, { ...init, signal: AbortSignal.timeout(PROXY_QUERY_TIMEOUT_MS) }) },
+  })
+  return _proxySupabaseClient
+}
 
 /**
  * Partner Domain Access Control Proxy
@@ -104,43 +124,46 @@ function isApiBlockedForPartner(pathname: string): boolean {
 }
 
 /**
- * Resolve partner from hostname using Supabase directly
- * (Can't use the normal partner resolution as it uses server-only headers)
- * Uses in-memory caching to avoid redundant API calls per request
- * 
- * @param hostname - The cleaned hostname (without port)
- * @param fullHostname - The original hostname (may include port)
+ * Resolve partner from hostname using Supabase directly.
+ * Uses in-memory caching to avoid redundant API calls per request.
+ * Caches both successful and failed lookups to prevent retry storms.
  */
 async function resolvePartnerFromHostname(
   hostname: string,
   fullHostname?: string
 ): Promise<{ is_platform_partner: boolean } | null> {
-  // Generate cache key
   const cacheKey = `${hostname}|${fullHostname || ""}`
-  
-  // Check cache first
+
+  // Check cache (respects different TTLs for positive vs negative results)
   const cached = partnerCache.get(cacheKey)
-  if (cached && Date.now() - cached.timestamp < PARTNER_CACHE_TTL) {
-    return cached.data
+  if (cached) {
+    const ttl = cached.data ? PARTNER_CACHE_TTL : PARTNER_CACHE_NEGATIVE_TTL
+    if (Date.now() - cached.timestamp < ttl) {
+      return cached.data
+    }
   }
 
-  const supabaseUrl = process.env.NEXT_PUBLIC_SUPABASE_URL
-  const supabaseServiceKey = process.env.SUPABASE_SERVICE_ROLE_KEY
+  // Dev fast-path: treat plain "localhost" as platform partner immediately
+  if (isDev && (hostname === "localhost" || hostname === "127.0.0.1")) {
+    const devResult = { is_platform_partner: true }
+    partnerCache.set(cacheKey, { data: devResult, timestamp: Date.now() })
+    return devResult
+  }
 
-  if (!supabaseUrl || !supabaseServiceKey) {
+  const supabase = getProxySupabaseClient()
+  if (!supabase) {
     console.error("[Proxy] Supabase credentials not configured")
+    partnerCache.set(cacheKey, { data: null, timestamp: Date.now() })
     return null
   }
 
-  const supabase = createClient(supabaseUrl, supabaseServiceKey)
+  const platformDomain = process.env.NEXT_PUBLIC_PLATFORM_DOMAIN || "localhost:3000"
 
   // Build list of hostnames to try (handles both with and without port)
   const hostnamesToTry = [hostname]
   if (fullHostname && fullHostname !== hostname) {
     hostnamesToTry.push(fullHostname)
   }
-  // Also try with common dev ports if not already included
-  const platformDomain = process.env.NEXT_PUBLIC_PLATFORM_DOMAIN || "localhost:3000"
   if (platformDomain.includes(":")) {
     const port = platformDomain.split(":")[1]
     const hostnameWithPort = `${hostname}:${port}`
@@ -149,93 +172,86 @@ async function resolvePartnerFromHostname(
     }
   }
 
-  // Step 1: Try exact domain match in partner_domains table
-  const { data: domainMatches, error: domainError } = await supabase
-    .from("partner_domains")
-    .select(
-      `
-      hostname,
-      partner:partners!inner(
-        is_platform_partner
-      )
-    `
-    )
-    .in("hostname", hostnamesToTry)
+  try {
+    // Step 1: Try exact domain match in partner_domains table
+    const { data: domainMatches, error: domainError } = await supabase
+      .from("partner_domains")
+      .select(`hostname, partner:partners!inner(is_platform_partner)`)
+      .in("hostname", hostnamesToTry)
 
-  if (domainError) {
-    console.error("[Proxy] Domain lookup error:", domainError.message)
-  }
+    if (domainError) {
+      console.error("[Proxy] Domain lookup error:", domainError.message)
+    }
 
-  if (domainMatches && domainMatches.length > 0) {
-    // Use first match (prefer the order in hostnamesToTry)
-    for (const hostnameVariant of hostnamesToTry) {
-      const match = domainMatches.find((d: any) => d.hostname === hostnameVariant)
-      if (match?.partner) {
-        const result = (match.partner as { is_platform_partner: boolean }[])?.[0] ?? null
-        if (result) {
+    if (domainMatches && domainMatches.length > 0) {
+      for (const hostnameVariant of hostnamesToTry) {
+        const match = domainMatches.find((d: any) => d.hostname === hostnameVariant)
+        if (match?.partner) {
+          const result = (match.partner as { is_platform_partner: boolean }[])?.[0] ?? null
+          if (result) {
+            partnerCache.set(cacheKey, { data: result, timestamp: Date.now() })
+            return result
+          }
+        }
+      }
+    }
+
+    // Step 2: Try subdomain pattern (e.g., "test81.localhost" -> slug "test81")
+    const parts = hostname.split(".")
+    if (parts.length >= 2) {
+      const potentialSlug = parts[0]
+      const isLocalDevSubdomain = parts.length === 2 && parts[1] === "localhost"
+      const platformParts = platformDomain.split(":")[0]?.split(".") || []
+      const isProductionSubdomain = parts.length > platformParts.length &&
+        parts.slice(-platformParts.length).join(".") === platformParts.join(".")
+
+      if (isLocalDevSubdomain || isProductionSubdomain) {
+        const { data: slugMatch, error: slugError } = await supabase
+          .from("partners")
+          .select("is_platform_partner, slug")
+          .eq("slug", potentialSlug)
+          .is("deleted_at", null)
+          .maybeSingle()
+
+        if (slugError) {
+          console.error(`[Proxy] Slug lookup error for "${potentialSlug}":`, slugError.message)
+        }
+
+        if (slugMatch) {
+          const result = { is_platform_partner: slugMatch.is_platform_partner }
           partnerCache.set(cacheKey, { data: result, timestamp: Date.now() })
           return result
         }
       }
     }
-  }
 
-  // Step 2: Try subdomain pattern (e.g., "test81.localhost" → slug "test81")
-  const parts = hostname.split(".")
-  if (parts.length >= 2) {
-    const potentialSlug = parts[0]
-    
-    // For "subdomain.localhost" pattern (local dev)
-    const isLocalDevSubdomain = parts.length === 2 && parts[1] === "localhost"
-    
-    // For "subdomain.domain.tld" pattern (production)
-    const platformParts = platformDomain.split(":")[0]?.split(".") || []
-    const isProductionSubdomain = parts.length > platformParts.length && 
-      parts.slice(-platformParts.length).join(".") === platformParts.join(".")
+    // Step 3: Fallback to platform partner
+    const { data: platformPartner, error: platformError } = await supabase
+      .from("partners")
+      .select("is_platform_partner")
+      .eq("is_platform_partner", true)
+      .maybeSingle()
 
-    if (isLocalDevSubdomain || isProductionSubdomain) {
-      // Try to find partner by slug using maybeSingle to avoid errors
-      const { data: slugMatch, error: slugError } = await supabase
-        .from("partners")
-        .select("is_platform_partner, slug")
-        .eq("slug", potentialSlug)
-        .is("deleted_at", null)
-        .maybeSingle()
+    if (platformError) {
+      console.error("[Proxy] Platform partner lookup error:", platformError.message)
+    }
 
-      if (slugError) {
-        console.error(`[Proxy] Slug lookup error for "${potentialSlug}":`, slugError.message)
-      }
-
-      if (slugMatch) {
-        console.log(`[Proxy] Resolved partner by slug: ${potentialSlug} → is_platform_partner: ${slugMatch.is_platform_partner}`)
-        const result = { is_platform_partner: slugMatch.is_platform_partner }
-        partnerCache.set(cacheKey, { data: result, timestamp: Date.now() })
-        return result
-      } else {
-        console.warn(`[Proxy] No partner found with slug: ${potentialSlug}`)
-      }
+    if (platformPartner) {
+      partnerCache.set(cacheKey, { data: platformPartner, timestamp: Date.now() })
+      return platformPartner
+    }
+  } catch (err: any) {
+    // Network errors, timeouts, etc. - cache the failure to avoid retrying immediately
+    const isTimeout = err?.cause?.code === "UND_ERR_CONNECT_TIMEOUT" || err?.name === "AbortError"
+    if (isTimeout) {
+      console.warn(`[Proxy] Supabase query timed out for hostname: ${hostname} (cached for ${PARTNER_CACHE_NEGATIVE_TTL / 1000}s)`)
+    } else {
+      console.error("[Proxy] Partner resolution error:", err?.message || err)
     }
   }
 
-  // Step 3: Fallback to platform partner
-  const { data: platformPartner, error: platformError } = await supabase
-    .from("partners")
-    .select("is_platform_partner")
-    .eq("is_platform_partner", true)
-    .maybeSingle()
-
-  if (platformError) {
-    console.error("[Proxy] Platform partner lookup error:", platformError.message)
-    return null
-  }
-
-  if (platformPartner) {
-    console.log(`[Proxy] Using platform partner fallback for hostname: ${hostname}`)
-    partnerCache.set(cacheKey, { data: platformPartner, timestamp: Date.now() })
-    return platformPartner
-  }
-
-  console.error("[Proxy] No platform partner found in database")
+  // Cache the failure so we don't retry on every request
+  partnerCache.set(cacheKey, { data: null, timestamp: Date.now() })
   return null
 }
 

@@ -21,7 +21,7 @@ export async function GET(request: NextRequest, { params }: RouteContext) {
       return unauthorized()
     }
 
-    // Fetch workspace members with user details from users table
+    // Fetch workspace members with user details via public.users FK
     const { data: members, error } = await ctx.adminClient
       .from("workspace_members")
       .select(
@@ -30,7 +30,7 @@ export async function GET(request: NextRequest, { params }: RouteContext) {
         role,
         joined_at,
         user_id,
-        user:users!workspace_members_user_id_fkey(
+        user:users!workspace_members_user_id_users_fkey(
           id,
           email,
           first_name,

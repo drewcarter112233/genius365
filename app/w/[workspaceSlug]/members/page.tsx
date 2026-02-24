@@ -164,11 +164,16 @@ export default function WorkspaceMembersPage() {
 
   const handleUpdateRole = async () => {
     if (!editMember || !selectedRole) return
+    if (selectedRole === editMember.role) {
+      setEditMember(null)
+      return
+    }
     
     try {
       await updateRole.mutateAsync({ memberId: editMember.id, role: selectedRole })
-      toast.success("Role updated successfully")
+      toast.success(`Role updated to ${roleLabels[selectedRole] || selectedRole}`)
       setEditMember(null)
+      setSelectedRole("")
     } catch (error: any) {
       toast.error(error.message || "Failed to update role")
     }
