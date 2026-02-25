@@ -31,6 +31,10 @@ import {
   pollVapiCallUntilReady,
   mapVapiCallToConversation,
 } from "@/lib/integrations/vapi/calls"
+import {
+  pollInspraCallUntilReady,
+  mapInspraCallToConversation,
+} from "@/lib/integrations/inspra/calls"
 import { fetchCallSentiment } from "@/lib/integrations/sentiment"
 import { indexCallLogToAlgolia } from "@/lib/algolia/call-logs"
 import { processCallCompletion } from "@/lib/billing/usage"
@@ -47,7 +51,7 @@ interface RouteContext {
 const ingestCallSchema = z.object({
   call_id: z.string().min(1, "Call ID is required"),
   agent_id: z.string().uuid("Invalid agent ID"),
-  provider: z.enum(["retell", "vapi"]).default("retell"),
+  provider: z.enum(["retell", "vapi", "inspra"]).default("retell"),
 })
 
 // ============================================================================
@@ -136,9 +140,8 @@ export async function POST(request: NextRequest, { params }: RouteContext) {
       )
     }
 
-    // Only support Retell and Vapi
-    if (provider !== "retell" && provider !== "vapi") {
-      return apiError("Only Retell and Vapi providers are supported for call ingestion", 400)
+    if (provider !== "retell" && provider !== "vapi" && provider !== "inspra") {
+      return apiError("Only Retell, Vapi, and Inspra providers are supported for call ingestion", 400)
     }
 
     // Get API key for the agent's provider
@@ -170,8 +173,26 @@ export async function POST(request: NextRequest, { params }: RouteContext) {
         ctx.workspace.id,
         agent_id
       )
+    } else if (provider === "inspra") {
+      console.log("[CallIngest] Fetching call from Inspra:", call_id)
+      const callResult = await pollInspraCallUntilReady({
+        apiKey,
+        callId: call_id,
+        maxAttempts: 5,
+        delayMs: 2000,
+      })
+
+      if (!callResult.success || !callResult.data) {
+        console.error("[CallIngest] Failed to fetch call from Inspra:", callResult.error)
+        return apiError(callResult.error || "Failed to fetch call from Inspra", 500)
+      }
+
+      conversationData = mapInspraCallToConversation(
+        callResult.data,
+        ctx.workspace.id,
+        agent_id
+      )
     } else {
-      // provider === "vapi"
       console.log("[CallIngest] Fetching call from Vapi:", call_id)
       const callResult = await pollVapiCallUntilReady({
         apiKey,
@@ -193,7 +214,7 @@ export async function POST(request: NextRequest, { params }: RouteContext) {
     }
 
     // Fetch sentiment analysis from provider (async, don't block response)
-    const sentimentResult = await fetchCallSentiment(call_id, provider as "retell" | "vapi", apiKey).catch(
+    const sentimentResult = await fetchCallSentiment(call_id, provider as "retell" | "vapi" | "inspra", apiKey).catch(
       (err) => {
         console.error("[CallIngest] Failed to fetch sentiment:", err)
         return null
@@ -528,7 +549,7 @@ async function updateWorkspaceUsage(
   adminClient: ReturnType<typeof import("@/lib/supabase/admin").createAdminClient>,
   workspaceId: string,
   conversationData: ConversationInsertData,
-  provider: "retell" | "vapi"
+  provider: "retell" | "vapi" | "inspra"
 ) {
   try {
     // Get current workspace usage

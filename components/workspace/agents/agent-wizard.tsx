@@ -184,10 +184,10 @@ const PROVIDERS = [
     id: "inspra",
     name: "Inspra",
     description: "Enterprise voice AI platform with Australian accents",
-    badge: "Coming Soon",
+    badge: "Enterprise",
     color: "bg-emerald-100 dark:bg-emerald-900/30",
     textColor: "text-emerald-600",
-    comingSoon: true,
+    comingSoon: false,
   },
 ]
 
@@ -299,21 +299,21 @@ export function AgentWizard({ onSubmit, isSubmitting, onCancel }: AgentWizardPro
   // For VAPI: use dynamically fetched ElevenLabs voices, fall back to static list
   const availableVoices = formData.provider === "retell" 
     ? (retellVoicesData?.voices || [])
-    : formData.provider === "vapi"
-      ? (elevenLabsVoicesData?.voices || getVoicesForProvider(formData.provider))
-      : (formData.provider === "inspra" ? getVoicesForProvider("vapi") : [])
+    : formData.provider === "vapi" || formData.provider === "inspra"
+      ? (elevenLabsVoicesData?.voices || getVoicesForProvider("vapi"))
+      : []
   
   // Track if voices are loading for the current provider
   const isLoadingVoices = formData.provider === "retell" 
     ? isLoadingRetellVoices 
-    : formData.provider === "vapi" 
+    : (formData.provider === "vapi" || formData.provider === "inspra")
       ? isLoadingElevenLabsVoices 
       : false
   
   // Track voice loading errors for the current provider
   const voicesError = formData.provider === "retell"
     ? retellVoicesError
-    : formData.provider === "vapi"
+    : (formData.provider === "vapi" || formData.provider === "inspra")
       ? elevenLabsVoicesError
       : null
 
@@ -331,8 +331,9 @@ export function AgentWizard({ onSubmit, isSubmitting, onCancel }: AgentWizardPro
   // Fetch available phone numbers for assignment
   // Filter by provider to only show numbers synced to the selected provider
   // VAPI agents can only use VAPI-synced numbers, Retell agents can only use Retell-synced numbers
+  // Inspra can use any phone number as a CLI (caller ID), so show all numbers
   const { data: availablePhoneNumbers, isLoading: isLoadingPhoneNumbers } =
-    useAvailablePhoneNumbers({ provider: formData.provider })
+    useAvailablePhoneNumbers({ provider: formData.provider === "inspra" ? undefined : formData.provider })
 
   // Fetch workspace custom variables
   const { customVariables: workspaceCustomVariables } = useWorkspaceCustomVariables()
@@ -500,12 +501,7 @@ export function AgentWizard({ onSubmit, isSubmitting, onCancel }: AgentWizardPro
       } else if (formData.name.trim().length > 40) {
         newErrors.name = "Agent name must be 40 characters or less"
       }
-      // Block Inspra provider (coming soon)
-      if (formData.provider === "inspra") {
-        newErrors.provider = "Inspra integration is coming soon. Please select VAPI or Retell to continue."
-        toast.info("Inspra integration is coming soon!")
-        return false
-      }
+      // Inspra provider is now fully supported
       // Voice is required
       if (!formData.enableVoice) {
         newErrors.voice = "Voice configuration is required"
@@ -625,7 +621,7 @@ export function AgentWizard({ onSubmit, isSubmitting, onCancel }: AgentWizardPro
     const apiData: CreateWorkspaceAgentInput = {
       name: formData.name,
       description: formData.description || undefined,
-      provider: (formData.provider === "inspra" ? "vapi" : formData.provider) as "vapi" | "retell",
+      provider: formData.provider,
       voice_provider: "elevenlabs", // Default
       model_provider: "openai", // Default
       transcriber_provider: "deepgram", // Default
@@ -865,87 +861,24 @@ export function AgentWizard({ onSubmit, isSubmitting, onCancel }: AgentWizardPro
               </div>
             )}
 
-            {/* Inspra Coming Soon Banner */}
+            {/* Inspra Provider Info */}
             {formData.provider === "inspra" && (
-              <div className="p-6 rounded-xl bg-linear-to-br from-emerald-500/10 via-teal-500/10 to-cyan-500/10 border-2 border-emerald-500/30">
-                <div className="flex items-start gap-4">
-                  <div className="w-16 h-16 rounded-2xl bg-linear-to-br from-emerald-500 to-teal-500 flex items-center justify-center shadow-lg shadow-emerald-500/20">
-                    <span className="text-2xl font-bold text-white">I</span>
+              <div className="p-4 rounded-xl bg-linear-to-br from-emerald-500/10 via-teal-500/10 to-cyan-500/10 border border-emerald-500/30">
+                <div className="flex items-center gap-3">
+                  <div className="w-10 h-10 rounded-lg bg-linear-to-br from-emerald-500 to-teal-500 flex items-center justify-center">
+                    <span className="text-lg font-bold text-white">I</span>
                   </div>
                   <div className="flex-1">
-                    <div className="flex items-center gap-2 mb-2">
-                      <h3 className="text-xl font-bold text-emerald-600 dark:text-emerald-400">
-                        Inspra Voice AI
-                      </h3>
-                      <Badge className="bg-emerald-500/20 text-emerald-600 border-emerald-500/30">
-                        Coming Soon
-                      </Badge>
-                    </div>
-                    <p className="text-sm text-muted-foreground mb-4">
-                      Enterprise-ready voice AI platform with natural-sounding Australian accents, 
-                      24/7 automated phone handling, and up to 40% increase in conversion rates.
+                    <h3 className="text-sm font-semibold text-emerald-600 dark:text-emerald-400">
+                      Inspra Voice AI
+                    </h3>
+                    <p className="text-xs text-muted-foreground">
+                      Enterprise voice AI with natural Australian accents, native batch calling, and 24/7 operations.
                     </p>
-                    
-                    {/* Key Features */}
-                    <div className="grid grid-cols-2 gap-3 mb-4">
-                      <div className="flex items-center gap-2 text-sm">
-                        <div className="w-6 h-6 rounded-full bg-emerald-500/20 flex items-center justify-center">
-                          <Check className="w-3.5 h-3.5 text-emerald-600" />
-                        </div>
-                        <span>Australian Accents</span>
-                      </div>
-                      <div className="flex items-center gap-2 text-sm">
-                        <div className="w-6 h-6 rounded-full bg-emerald-500/20 flex items-center justify-center">
-                          <Check className="w-3.5 h-3.5 text-emerald-600" />
-                        </div>
-                        <span>24/7 Operations</span>
-                      </div>
-                      <div className="flex items-center gap-2 text-sm">
-                        <div className="w-6 h-6 rounded-full bg-emerald-500/20 flex items-center justify-center">
-                          <Check className="w-3.5 h-3.5 text-emerald-600" />
-                        </div>
-                        <span>Lead Qualification</span>
-                      </div>
-                      <div className="flex items-center gap-2 text-sm">
-                        <div className="w-6 h-6 rounded-full bg-emerald-500/20 flex items-center justify-center">
-                          <Check className="w-3.5 h-3.5 text-emerald-600" />
-                        </div>
-                        <span>Smart Dashboard</span>
-                      </div>
-                    </div>
-
-                    {/* Use Cases */}
-                    <div className="flex flex-wrap gap-2 mb-4">
-                      <Badge variant="outline" className="text-xs">Real Estate</Badge>
-                      <Badge variant="outline" className="text-xs">Law Firms</Badge>
-                      <Badge variant="outline" className="text-xs">Dental Practices</Badge>
-                      <Badge variant="outline" className="text-xs">Plumbing Services</Badge>
-                      <Badge variant="outline" className="text-xs">Sales</Badge>
-                    </div>
-
-                    <div className="flex items-center gap-3">
-                      <Button
-                        type="button"
-                        variant="outline"
-                        size="sm"
-                        className="border-emerald-500/30 text-emerald-600 hover:bg-emerald-500/10"
-                        onClick={() => window.open("https://inspra.ai", "_blank")}
-                      >
-                        <Globe className="w-4 h-4 mr-2" />
-                        Learn More at inspra.ai
-                      </Button>
-                      <p className="text-xs text-muted-foreground">
-                        Integration coming in a future update
-                      </p>
-                    </div>
                   </div>
                 </div>
               </div>
             )}
-
-            {/* Active providers section */}
-            {formData.provider !== "inspra" && (
-              <>
 
             {/* Agent Direction Selection */}
             <div className="space-y-4">
@@ -1159,7 +1092,7 @@ export function AgentWizard({ onSubmit, isSubmitting, onCancel }: AgentWizardPro
                     <div className="space-y-3">
                       <div className="flex items-center justify-between">
                         <Label className="text-sm font-medium">
-                          Select Voice ({formData.provider === "vapi" ? "Vapi" : "Retell"})
+                          Select Voice ({formData.provider === "vapi" ? "Vapi" : formData.provider === "inspra" ? "Inspra" : "Retell"})
                         </Label>
                         {isVoiceListOpen && formData.voice && (
                           <Button
@@ -1335,7 +1268,7 @@ export function AgentWizard({ onSubmit, isSubmitting, onCancel }: AgentWizardPro
                                   const voiceGender = voice.gender === "Unknown" ? "Male" : voice.gender
                                   const colors = getVoiceCardColor(voiceGender)
                                   const isRetellVoice = formData.provider === "retell"
-                                  const isElevenLabsVoice = formData.provider === "vapi" && 'provider' in voice && voice.provider === "elevenlabs"
+                                  const isElevenLabsVoice = (formData.provider === "vapi" || formData.provider === "inspra") && 'provider' in voice && voice.provider === "elevenlabs"
                                   const retellVoice = isRetellVoice ? (voice as RetellVoice) : null
                                   const elevenLabsVoice = isElevenLabsVoice ? (voice as ElevenLabsVoice) : null
                                   const vapiVoice = !isRetellVoice && !isElevenLabsVoice ? (voice as VoiceOption) : null
@@ -1446,8 +1379,8 @@ export function AgentWizard({ onSubmit, isSubmitting, onCancel }: AgentWizardPro
                               ) : (
                                 <>
                                   {availableVoices.length} voice{availableVoices.length !== 1 ? "s" : ""}{" "}
-                                  available for {formData.provider === "vapi" ? "Vapi" : "Retell"}
-                                  {formData.provider === "retell" && " (ElevenLabs)"}
+                                  available for {formData.provider === "vapi" ? "Vapi" : formData.provider === "inspra" ? "Inspra" : "Retell"}
+                                  {(formData.provider === "retell" || formData.provider === "inspra") && " (ElevenLabs)"}
                                 </>
                               )}
                             </p>
@@ -1697,7 +1630,8 @@ export function AgentWizard({ onSubmit, isSubmitting, onCancel }: AgentWizardPro
                                         className={cn(
                                           "text-xs uppercase",
                                           number.provider === "vapi" && "bg-blue-500/10 text-blue-600",
-                                          number.provider === "retell" && "bg-purple-500/10 text-purple-600"
+                                          number.provider === "retell" && "bg-purple-500/10 text-purple-600",
+                                          number.provider === "inspra" && "bg-emerald-500/10 text-emerald-600"
                                         )}
                                       >
                                         {number.provider}
@@ -1748,15 +1682,15 @@ export function AgentWizard({ onSubmit, isSubmitting, onCancel }: AgentWizardPro
                       <p className="text-xs text-muted-foreground mt-1">
                         {formData.provider === "retell" 
                           ? "Sync phone numbers to Retell in Organization → Telephony, or use a Retell-purchased number"
-                          : "Sync phone numbers to VAPI in Organization → Telephony"
+                          : formData.provider === "inspra"
+                            ? "Add phone numbers for Inspra in Organization → Telephony"
+                            : "Sync phone numbers to VAPI in Organization → Telephony"
                         }
                       </p>
                     </div>
                   )}
                 </div>
               </div>
-            )}
-              </>
             )}
           </CardContent>
         </Card>
@@ -1830,8 +1764,8 @@ export function AgentWizard({ onSubmit, isSubmitting, onCancel }: AgentWizardPro
             </CardContent>
           </Card>
 
-          {/* Webhook URL - For Retell and VAPI (Read-Only, Auto-Generated) */}
-          {(formData.provider === "retell" || formData.provider === "vapi") && (
+          {/* Webhook URL - For Retell, VAPI, and Inspra (Read-Only, Auto-Generated) */}
+          {(formData.provider === "retell" || formData.provider === "vapi" || formData.provider === "inspra") && (
             <Card>
               <CardHeader>
                 <CardTitle className="flex items-center gap-2">
@@ -1840,7 +1774,7 @@ export function AgentWizard({ onSubmit, isSubmitting, onCancel }: AgentWizardPro
                 </CardTitle>
                 <CardDescription>
                   Auto-generated endpoint that receives call events from{" "}
-                  {formData.provider === "retell" ? "Retell" : "VAPI"}.
+                  {formData.provider === "retell" ? "Retell" : formData.provider === "inspra" ? "Inspra" : "VAPI"}.
                   This URL is configured automatically when the agent syncs.
                 </CardDescription>
               </CardHeader>
@@ -1875,7 +1809,7 @@ export function AgentWizard({ onSubmit, isSubmitting, onCancel }: AgentWizardPro
                         </Button>
                       </div>
                       <p className="text-xs text-muted-foreground mt-2">
-                        This URL cannot be edited. It will be automatically configured with {formData.provider === "retell" ? "Retell" : "VAPI"} when the agent is created.
+                        This URL cannot be edited. It will be automatically configured with {formData.provider === "retell" ? "Retell" : formData.provider === "inspra" ? "Inspra" : "VAPI"} when the agent is created.
                       </p>
                     </>
                   )
@@ -1945,7 +1879,7 @@ export function AgentWizard({ onSubmit, isSubmitting, onCancel }: AgentWizardPro
               <FunctionToolEditor
                 tools={formData.tools}
                 onChange={(tools) => updateFormData("tools", tools)}
-                provider={(formData.provider === "inspra" ? "vapi" : formData.provider) as "vapi" | "retell"}
+                provider={formData.provider}
                 calendarSettings={formData.calendarSettings}
                 onCalendarSettingsChange={(settings) => {
                   console.log('[AgentWizard] onCalendarSettingsChange called with:', {
@@ -2215,21 +2149,10 @@ export function AgentWizard({ onSubmit, isSubmitting, onCancel }: AgentWizardPro
 
         <div className="flex gap-2">
           {currentStep < totalSteps ? (
-            formData.provider === "inspra" ? (
-              <Button 
-                type="button" 
-                disabled 
-                className="bg-emerald-500/20 text-emerald-600 cursor-not-allowed"
-              >
-                <AlertCircle className="w-4 h-4 mr-2" />
-                Select VAPI or Retell to Continue
-              </Button>
-            ) : (
               <Button type="button" onClick={nextStep}>
                 Continue
                 <ArrowRight className="w-4 h-4 ml-2" />
               </Button>
-            )
           ) : (
             <Button type="button" onClick={handleSubmit} disabled={isSubmitting}>
               {isSubmitting ? (

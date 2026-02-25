@@ -589,6 +589,7 @@ export function WorkspaceAgentForm({
               <SelectContent>
                 <SelectItem value="vapi">Vapi</SelectItem>
                 <SelectItem value="retell">Retell AI</SelectItem>
+                <SelectItem value="inspra">Inspra</SelectItem>
               </SelectContent>
             </Select>
             {initialData && (
@@ -800,7 +801,7 @@ export function WorkspaceAgentForm({
               // For VAPI: use dynamically fetched ElevenLabs voices, fall back to static list
               const allVoices: (VoiceOption | RetellVoice | ElevenLabsVoice)[] = selectedProvider === "retell" 
                 ? (retellVoicesData?.voices || [])
-                : selectedProvider === "vapi"
+                : (selectedProvider === "vapi" || selectedProvider === "inspra")
                   ? (elevenLabsVoicesData?.voices || getVoicesForProvider("vapi"))
                   : getVoicesForProvider(selectedProvider as "vapi" | "retell")
               

@@ -146,8 +146,16 @@ export interface RetellConfig {
   timezone?: string
 }
 
+export interface InspraConfig {
+  provider: "inspra"
+  apiKey: string
+  agentId: string
+  fromNumber: string
+  timezone?: string
+}
+
 /** Provider-agnostic config for campaign calls */
-export type ProviderConfig = VapiConfig | RetellConfig
+export type ProviderConfig = VapiConfig | RetellConfig | InspraConfig
 
 export interface StartCallsResult {
   started: number
@@ -545,6 +553,55 @@ async function startSingleCallRetell(
   return { success: true, callId: result.data.call_id }
 }
 
+async function startSingleCallInspra(
+  call: QueuedCall,
+  config: InspraConfig
+): Promise<{ success: boolean; callId?: string; error?: string; shouldRetry?: boolean }> {
+  const adminClient = createAdminClient()
+  const now = new Date().toISOString()
+
+  const { createInspraOutboundCall } = await import("@/lib/integrations/inspra/calls")
+
+  const variables: Record<string, unknown> = {
+    CURRENT_DATE_TIME: formatCurrentDateTime(config.timezone),
+    CUSTOMER_PHONE: call.phone || "",
+    FIRST_NAME: call.firstName || "",
+    LAST_NAME: call.lastName || "",
+    EMAIL: call.email || "",
+    COMPANY_NAME: call.company || "",
+    ...(call.customVariables || {}),
+  }
+
+  const result = await createInspraOutboundCall({
+    apiKey: config.apiKey,
+    agentId: config.agentId,
+    cli: config.fromNumber,
+    phone: call.phone,
+    variables,
+  })
+
+  if (!result.success || !result.data) {
+    const errorMsg = result.error || "Failed to create Inspra call"
+    console.error(`[CallQueue] Inspra call creation FAILED for ${call.phone}: ${errorMsg}`)
+    return { success: false, error: errorMsg, shouldRetry: isTransientError(errorMsg) }
+  }
+
+  await adminClient
+    .from("call_recipients")
+    .update({
+      call_status: "calling",
+      external_call_id: result.data.phoneNumber,
+      call_started_at: now,
+      attempts: 1,
+      last_attempt_at: now,
+      updated_at: now,
+    })
+    .eq("id", call.recipientId)
+
+  console.log(`[CallQueue] Inspra call STARTED for ${call.phone}`)
+  return { success: true, callId: result.data.phoneNumber }
+}
+
 /**
  * Start a single call and update recipient status
  * 
@@ -583,9 +640,11 @@ async function startSingleCall(
     let result: { success: boolean; callId?: string; error?: string; shouldRetry?: boolean }
     
     if (config.provider === "retell") {
-      result = await startSingleCallRetell(call, config)
+      result = await startSingleCallRetell(call, config as RetellConfig)
+    } else if (config.provider === "inspra") {
+      result = await startSingleCallInspra(call, config as InspraConfig)
     } else {
-      result = await startSingleCallVapi(call, config)
+      result = await startSingleCallVapi(call, config as VapiConfig)
     }
     
     // Handle errors
@@ -701,9 +760,11 @@ export async function startNextCalls(
   
   // Log provider-specific config
   if (config.provider === "retell") {
-    console.log(`[CallQueue] Retell config: agentId=${config.agentId}, fromNumber=${config.fromNumber}`)
+    console.log(`[CallQueue] Retell config: agentId=${(config as RetellConfig).agentId}, fromNumber=${(config as RetellConfig).fromNumber}`)
+  } else if (config.provider === "inspra") {
+    console.log(`[CallQueue] Inspra config: agentId=${(config as InspraConfig).agentId}, cli=${(config as InspraConfig).fromNumber}`)
   } else {
-    console.log(`[CallQueue] VAPI config: assistantId=${config.assistantId}, phoneNumberId=${config.phoneNumberId}`)
+    console.log(`[CallQueue] VAPI config: assistantId=${(config as VapiConfig).assistantId}, phoneNumberId=${(config as VapiConfig).phoneNumberId}`)
   }
   
   // Check if campaign is still active
@@ -1150,6 +1211,122 @@ export async function getRetellConfigForCampaign(
 }
 
 /**
+ * Get Inspra config for a campaign
+ */
+export async function getInspraConfigForCampaign(
+  campaignId: string
+): Promise<InspraConfig | null> {
+  const adminClient = createAdminClient()
+
+  console.log(`[CallQueue] Getting Inspra config for campaign: ${campaignId}`)
+
+  const { data: campaign, error: campaignError } = await adminClient
+    .from("call_campaigns")
+    .select(`
+      workspace_id,
+      agent:ai_agents!agent_id(
+        external_agent_id,
+        assigned_phone_number_id,
+        external_phone_number,
+        config
+      )
+    `)
+    .eq("id", campaignId)
+    .single()
+
+  if (campaignError || !campaign?.agent) {
+    console.error(`[CallQueue] Error fetching campaign: ${campaignError?.message}`)
+    return null
+  }
+
+  const agent = campaign.agent as any
+
+  const { data: workspace } = await adminClient
+    .from("workspaces")
+    .select("partner_id, settings")
+    .eq("id", campaign.workspace_id)
+    .single()
+
+  if (!workspace?.partner_id) {
+    return null
+  }
+
+  const workspaceSettings = workspace.settings as { timezone?: string } | null
+  const timezone = workspaceSettings?.timezone || "Australia/Melbourne"
+
+  const { data: assignment } = await adminClient
+    .from("workspace_integration_assignments")
+    .select(`
+      partner_integration:partner_integrations (
+        api_keys,
+        config,
+        is_active
+      )
+    `)
+    .eq("workspace_id", campaign.workspace_id)
+    .eq("provider", "inspra")
+    .single()
+
+  let apiKeys: any = null
+
+  if (assignment?.partner_integration) {
+    const partnerIntegration = assignment.partner_integration as any
+    if (partnerIntegration.is_active) {
+      apiKeys = partnerIntegration.api_keys
+    }
+  }
+
+  if (!apiKeys?.default_secret_key) {
+    const { data: defaultIntegration } = await adminClient
+      .from("partner_integrations")
+      .select("api_keys, is_active")
+      .eq("partner_id", workspace.partner_id)
+      .eq("provider", "inspra")
+      .eq("is_default", true)
+      .eq("is_active", true)
+      .single()
+
+    if (defaultIntegration?.is_active) {
+      apiKeys = defaultIntegration.api_keys
+    }
+  }
+
+  if (!apiKeys?.default_secret_key) {
+    console.error(`[CallQueue] No Inspra API key found for campaign ${campaignId}`)
+    return null
+  }
+
+  let fromNumber = agent.external_phone_number
+
+  if (!fromNumber && agent.assigned_phone_number_id) {
+    const { data: phoneNumber } = await adminClient
+      .from("phone_numbers")
+      .select("phone_number_e164, phone_number")
+      .eq("id", agent.assigned_phone_number_id)
+      .single()
+
+    if (phoneNumber) {
+      fromNumber = phoneNumber.phone_number_e164 || phoneNumber.phone_number
+    }
+  }
+
+  if (!fromNumber) {
+    console.error(`[CallQueue] No CLI/from number found for Inspra campaign ${campaignId}`)
+    return null
+  }
+
+  console.log(`[CallQueue] Inspra config resolved: agentId=${agent.external_agent_id}, cli=${fromNumber}, timezone=${timezone}`)
+
+  return {
+    provider: "inspra",
+    apiKey: apiKeys.default_secret_key,
+    agentId: agent.external_agent_id,
+    fromNumber,
+    timezone,
+  }
+}
+
+/**
  * Get provider config for a campaign (auto-detects VAPI or Retell)
  */
 export async function getProviderConfigForCampaign(
@@ -1178,6 +1355,8 @@ export async function getProviderConfigForCampaign(
   
   if (provider === "retell") {
     return getRetellConfigForCampaign(campaignId)
+  } else if (provider === "inspra") {
+    return getInspraConfigForCampaign(campaignId)
   } else {
     return getVapiConfigForCampaign(campaignId)
   }

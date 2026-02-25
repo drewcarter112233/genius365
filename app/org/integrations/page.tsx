@@ -64,6 +64,12 @@ const PROVIDERS = {
     icon: "🤖",
     category: "Voice AI",
   },
+  inspra: {
+    name: "Inspra",
+    description: "Enterprise voice AI platform with Australian accents and native batch calling",
+    icon: "🇦🇺",
+    category: "Voice AI",
+  },
   elevenlabs: {
     name: "ElevenLabs",
     description: "High-quality AI voice synthesis for natural-sounding voice agents",
@@ -87,13 +93,19 @@ const PROVIDERS = {
 export default function OrgIntegrationsPage() {
   const searchParams = useSearchParams()
   const { data: integrations, isLoading, error } = usePartnerIntegrations()
-  const { data: googleStatus, refetch: refetchGoogleStatus, isLoading: isGoogleStatusLoading } = useGoogleCredentialsStatus()
+  const {
+    data: googleStatus,
+    refetch: refetchGoogleStatus,
+    isLoading: isGoogleStatusLoading,
+  } = useGoogleCredentialsStatus()
   const deleteIntegration = useDeletePartnerIntegration()
   const setDefault = useSetDefaultIntegration()
 
   // Dialog states
   const [addDialogOpen, setAddDialogOpen] = useState(false)
-  const [addDialogProvider, setAddDialogProvider] = useState<"vapi" | "retell" | "algolia" | "google_calendar" | "elevenlabs" | null>(null)
+  const [addDialogProvider, setAddDialogProvider] = useState<
+    "vapi" | "retell" | "inspra" | "algolia" | "google_calendar" | "elevenlabs" | null
+  >(null)
   const [manageDialogOpen, setManageDialogOpen] = useState(false)
   const [selectedIntegration, setSelectedIntegration] = useState<PartnerIntegration | null>(null)
   const [deleteDialogOpen, setDeleteDialogOpen] = useState(false)
@@ -102,51 +114,61 @@ export default function OrgIntegrationsPage() {
 
   // Handle URL params from OAuth callback
   useEffect(() => {
-    const success = searchParams.get('success')
-    const errorParam = searchParams.get('error')
-    const reactivated = searchParams.get('reactivated')
-    const deactivated = searchParams.get('deactivated')
+    const success = searchParams.get("success")
+    const errorParam = searchParams.get("error")
+    const reactivated = searchParams.get("reactivated")
+    const deactivated = searchParams.get("deactivated")
 
-    if (success === 'google_calendar_connected') {
+    if (success === "google_calendar_connected") {
       // Refetch Google status after successful connection
       refetchGoogleStatus()
-      
+
       if (reactivated && parseInt(reactivated) > 0) {
-        toast.success(`Google Calendar connected! ${reactivated} calendar configuration(s) were automatically restored.`)
+        toast.success(
+          `Google Calendar connected! ${reactivated} calendar configuration(s) were automatically restored.`,
+        )
       } else if (deactivated && parseInt(deactivated) > 0) {
-        toast.success(`Google Calendar connected! ${deactivated} previous configuration(s) were deactivated.`)
+        toast.success(
+          `Google Calendar connected! ${deactivated} previous configuration(s) were deactivated.`,
+        )
       } else {
-        toast.success('Google Calendar connected successfully!')
+        toast.success("Google Calendar connected successfully!")
       }
-      
+
       // Clean up URL params
       const url = new URL(window.location.href)
-      url.searchParams.delete('success')
-      url.searchParams.delete('reactivated')
-      url.searchParams.delete('deactivated')
-      window.history.replaceState({}, '', url.toString())
+      url.searchParams.delete("success")
+      url.searchParams.delete("reactivated")
+      url.searchParams.delete("deactivated")
+      window.history.replaceState({}, "", url.toString())
     }
 
     if (errorParam) {
       toast.error(`Failed to connect Google Calendar: ${errorParam}`)
       // Clean up URL params
       const url = new URL(window.location.href)
-      url.searchParams.delete('error')
-      window.history.replaceState({}, '', url.toString())
+      url.searchParams.delete("error")
+      window.history.replaceState({}, "", url.toString())
     }
   }, [searchParams, refetchGoogleStatus])
 
   // Group integrations by provider
-  const integrationsByProvider = integrations?.reduce((acc, integration) => {
-    const provider = integration.provider as keyof typeof PROVIDERS
-    if (!acc[provider]) {
-      acc[provider] = []
-    }
-    acc[provider].push(integration)
-    return acc
-  }, {} as Record<string, PartnerIntegration[]>) || {}
+  const integrationsByProvider =
+    integrations?.reduce(
+      (acc, integration) => {
+        const provider = integration.provider as keyof typeof PROVIDERS
+        if (!acc[provider]) {
+          acc[provider] = []
+        }
+        acc[provider].push(integration)
+        return acc
+      },
+      {} as Record<string, PartnerIntegration[]>,
+    ) || {}
 
-  const handleAddIntegration = (provider: "vapi" | "retell" | "algolia" | "google_calendar" | "elevenlabs") => {
+  const handleAddIntegration = (
+    provider: "vapi" | "retell" | "inspra" | "algolia" | "google_calendar" | "elevenlabs",
+  ) => {
     setAddDialogProvider(provider)
     setAddDialogOpen(true)
   }
@@ -159,7 +181,9 @@ export default function OrgIntegrationsPage() {
   const handleSetDefault = async (integration: PartnerIntegration) => {
     try {
       await setDefault.mutateAsync(integration.id)
-      toast.success(`${integration.name} is now the default for ${PROVIDERS[integration.provider as keyof typeof PROVIDERS]?.name}`)
+      toast.success(
+        `${integration.name} is now the default for ${PROVIDERS[integration.provider as keyof typeof PROVIDERS]?.name}`,
+      )
     } catch (error) {
       toast.error(error instanceof Error ? error.message : "Failed to set as default")
     }
@@ -188,7 +212,7 @@ export default function OrgIntegrationsPage() {
   }
 
   const handleGoogleSwitchConfirm = () => {
-    window.location.href = '/api/auth/google-calendar/authorize'
+    window.location.href = "/api/auth/google-calendar/authorize"
   }
 
   return (
@@ -198,7 +222,8 @@ export default function OrgIntegrationsPage() {
         <div>
           <h1 className="text-3xl font-bold">Integrations</h1>
           <p className="text-muted-foreground mt-1">
-            Manage API keys for voice providers and services. Keys are assigned to workspaces automatically.
+            Manage API keys for voice providers and services. Keys are assigned to workspaces
+            automatically.
           </p>
         </div>
       </div>
@@ -207,7 +232,7 @@ export default function OrgIntegrationsPage() {
       <Card className="border-blue-500/30 bg-blue-500/5">
         <CardContent className="pt-6">
           <div className="flex items-start gap-3">
-            <div className="h-10 w-10 rounded-full bg-blue-500/20 flex items-center justify-center flex-shrink-0">
+            <div className="h-10 w-10 rounded-full bg-blue-500/20 flex items-center justify-center shrink-0">
               <Key className="h-5 w-5 text-blue-600" />
             </div>
             <div>
@@ -215,9 +240,10 @@ export default function OrgIntegrationsPage() {
                 Org-Level API Key Management
               </p>
               <p className="text-sm text-muted-foreground mt-1">
-                Add API keys here to make them available for all workspaces. The <strong>default key</strong> for each provider 
-                is automatically assigned to new workspaces. You can have multiple keys per provider and assign different 
-                keys to specific workspaces.
+                Add API keys here to make them available for all workspaces. The{" "}
+                <strong>default key</strong> for each provider is automatically assigned to new
+                workspaces. You can have multiple keys per provider and assign different keys to
+                specific workspaces.
               </p>
             </div>
           </div>
@@ -342,17 +368,23 @@ export default function OrgIntegrationsPage() {
                                           {googleStatus.googleEmail}
                                         </span>
                                       </div>
-                                      {(googleStatus.activeAgentsCount > 0 || googleStatus.inactiveAgentsCount > 0) && (
+                                      {(googleStatus.activeAgentsCount > 0 ||
+                                        googleStatus.inactiveAgentsCount > 0) && (
                                         <p className="text-xs text-muted-foreground flex items-center gap-1 justify-end">
                                           <Calendar className="h-3 w-3" />
                                           {googleStatus.activeAgentsCount > 0 && (
-                                            <span className="text-green-600 font-medium">{googleStatus.activeAgentsCount} active</span>
+                                            <span className="text-green-600 font-medium">
+                                              {googleStatus.activeAgentsCount} active
+                                            </span>
                                           )}
-                                          {googleStatus.activeAgentsCount > 0 && googleStatus.inactiveAgentsCount > 0 && (
-                                            <span className="text-muted-foreground">•</span>
-                                          )}
+                                          {googleStatus.activeAgentsCount > 0 &&
+                                            googleStatus.inactiveAgentsCount > 0 && (
+                                              <span className="text-muted-foreground">•</span>
+                                            )}
                                           {googleStatus.inactiveAgentsCount > 0 && (
-                                            <span className="text-gray-500">{googleStatus.inactiveAgentsCount} inactive</span>
+                                            <span className="text-gray-500">
+                                              {googleStatus.inactiveAgentsCount} inactive
+                                            </span>
                                           )}
                                         </p>
                                       )}
@@ -367,11 +399,7 @@ export default function OrgIntegrationsPage() {
                                     </Button>
                                   </>
                                 ) : (
-                                  <Button
-                                    variant="default"
-                                    size="sm"
-                                    onClick={handleGoogleConnect}
-                                  >
+                                  <Button variant="default" size="sm" onClick={handleGoogleConnect}>
                                     <CheckCircle2 className="h-4 w-4 mr-1" />
                                     Connect Google
                                   </Button>
@@ -453,8 +481,9 @@ export default function OrgIntegrationsPage() {
               Are you sure you want to delete <strong>{integrationToDelete?.name}</strong>?
               {(integrationToDelete?.assigned_workspaces_count || 0) > 0 && (
                 <span className="block mt-2 text-red-600">
-                  Warning: This integration is assigned to {integrationToDelete?.assigned_workspaces_count} workspace(s). 
-                  You must reassign these workspaces first.
+                  Warning: This integration is assigned to{" "}
+                  {integrationToDelete?.assigned_workspaces_count} workspace(s). You must reassign
+                  these workspaces first.
                 </span>
               )}
             </AlertDialogDescription>
@@ -464,7 +493,10 @@ export default function OrgIntegrationsPage() {
             <AlertDialogAction
               onClick={handleConfirmDelete}
               className="bg-red-600 hover:bg-red-700"
-              disabled={deleteIntegration.isPending || (integrationToDelete?.assigned_workspaces_count || 0) > 0}
+              disabled={
+                deleteIntegration.isPending ||
+                (integrationToDelete?.assigned_workspaces_count || 0) > 0
+              }
             >
               {deleteIntegration.isPending ? (
                 <Loader2 className="h-4 w-4 animate-spin" />

@@ -65,6 +65,30 @@ export function TestCallModal({ agent, open, onOpenChange }: TestCallModalProps)
   if (agent.provider === "vapi") {
     return <VapiTestCallModal agent={agent} open={open} onOpenChange={onOpenChange} />
   }
+  if (agent.provider === "inspra") {
+    return (
+      <Dialog open={open} onOpenChange={onOpenChange}>
+        <DialogContent className="sm:max-w-md">
+          <DialogHeader>
+            <DialogTitle className="flex items-center gap-2">
+              <Phone className="w-5 h-5" />
+              Test Call - Inspra
+            </DialogTitle>
+            <DialogDescription>
+              Inspra does not support browser-based test calls. To test this agent, 
+              use the <span className="font-medium">Make Outbound Call</span> button 
+              to place a phone call to a real number.
+            </DialogDescription>
+          </DialogHeader>
+          <div className="flex justify-end">
+            <Button variant="outline" onClick={() => onOpenChange(false)}>
+              Close
+            </Button>
+          </div>
+        </DialogContent>
+      </Dialog>
+    )
+  }
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
@@ -75,7 +99,7 @@ export function TestCallModal({ agent, open, onOpenChange }: TestCallModalProps)
             Test Call
           </DialogTitle>
           <DialogDescription>
-            Provider <span className="font-medium">{agent.provider}</span> is not supported for test calls.
+            Provider <span className="font-medium">{agent.provider}</span> is not supported for browser test calls.
           </DialogDescription>
         </DialogHeader>
         <div className="flex justify-end">

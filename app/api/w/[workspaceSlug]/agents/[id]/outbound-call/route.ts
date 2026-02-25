@@ -5,6 +5,7 @@ import { apiResponse, apiError, unauthorized, forbidden, serverError } from "@/l
 import type { AIAgent, VapiIntegrationConfig, RetellIntegrationConfig } from "@/types/database.types"
 import { createOutboundCall } from "@/lib/integrations/vapi/calls"
 import { createRetellOutboundCall } from "@/lib/integrations/retell/calls"
+import { createInspraOutboundCall } from "@/lib/integrations/inspra/calls"
 import { checkMonthlyMinutesLimit } from "@/lib/billing/usage"
 import { hasSufficientCredits } from "@/lib/stripe/credits"
 import { canMakePostpaidCall, hasSufficientWorkspaceCredits } from "@/lib/stripe/workspace-credits"
@@ -252,6 +253,95 @@ async function getRetellIntegrationDetails(agent: AIAgent): Promise<RetellIntegr
 }
 
 // ============================================================================
+// INSPRA INTEGRATION DETAILS
+// ============================================================================
+
+interface InspraIntegrationDetails {
+  secretKey: string
+  config: Record<string, unknown>
+}
+
+async function getInspraIntegrationDetails(agent: AIAgent): Promise<InspraIntegrationDetails | null> {
+  if (!agent.workspace_id) {
+    console.error("[OutboundCall] Agent has no workspace_id")
+    return null
+  }
+
+  try {
+    const supabase = getSupabaseAdmin()
+
+    const { data: workspace, error: workspaceError } = await supabase
+      .from("workspaces")
+      .select("partner_id")
+      .eq("id", agent.workspace_id)
+      .single()
+
+    if (workspaceError || !workspace?.partner_id) {
+      console.error("[OutboundCall] Failed to fetch workspace:", workspaceError)
+      return null
+    }
+
+    const { data: assignment, error: assignmentError } = await supabase
+      .from("workspace_integration_assignments")
+      .select(`
+        partner_integration:partner_integrations (
+          id,
+          api_keys,
+          config,
+          is_active
+        )
+      `)
+      .eq("workspace_id", agent.workspace_id)
+      .eq("provider", "inspra")
+      .single()
+
+    if (!assignmentError && assignment?.partner_integration) {
+      const partnerIntegration = assignment.partner_integration as any
+      if (partnerIntegration.is_active) {
+        const apiKeys = partnerIntegration.api_keys as any
+        const inspraConfig = (partnerIntegration.config as Record<string, unknown>) || {}
+        if (apiKeys?.default_secret_key) {
+          console.log("[OutboundCall] Using assigned org-level Inspra integration")
+          return { secretKey: apiKeys.default_secret_key, config: inspraConfig }
+        }
+      }
+    }
+
+    const { data: defaultIntegration, error: defaultError } = await supabase
+      .from("partner_integrations")
+      .select("id, api_keys, config, is_active")
+      .eq("partner_id", workspace.partner_id)
+      .eq("provider", "inspra")
+      .eq("is_default", true)
+      .eq("is_active", true)
+      .single()
+
+    if (!defaultError && defaultIntegration) {
+      await supabase
+        .from("workspace_integration_assignments")
+        .insert({
+          workspace_id: agent.workspace_id,
+          provider: "inspra",
+          partner_integration_id: defaultIntegration.id,
+        })
+
+      const apiKeys = defaultIntegration.api_keys as any
+      const inspraConfig = (defaultIntegration.config as Record<string, unknown>) || {}
+      if (apiKeys?.default_secret_key) {
+        console.log("[OutboundCall] Using default org-level Inspra integration")
+        return { secretKey: apiKeys.default_secret_key, config: inspraConfig }
+      }
+    }
+
+    console.log("[OutboundCall] No Inspra integration found")
+    return null
+  } catch (error) {
+    console.error("[OutboundCall] Error fetching Inspra integration details:", error)
+    return null
+  }
+}
+
+// ============================================================================
 // POST /api/w/[workspaceSlug]/agents/[id]/outbound-call
 // Create an outbound call from the agent's phone number to a customer
 // ============================================================================
@@ -296,15 +386,16 @@ export async function POST(request: NextRequest, { params }: RouteContext) {
 
     const typedAgent = agent as AIAgent
 
-    // Must be a VAPI or Retell agent
-    if (typedAgent.provider !== "vapi" && typedAgent.provider !== "retell") {
-      return apiError("Outbound calls are only supported for VAPI and Retell agents", 400)
+    // Must be a VAPI, Retell, or Inspra agent
+    if (typedAgent.provider !== "vapi" && typedAgent.provider !== "retell" && typedAgent.provider !== "inspra") {
+      return apiError("Outbound calls are only supported for VAPI, Retell, and Inspra agents", 400)
     }
 
     // Agent must be synced
     if (!typedAgent.external_agent_id) {
+      const providerName = typedAgent.provider === "vapi" ? "VAPI" : typedAgent.provider === "retell" ? "Retell" : "Inspra"
       return apiError(
-        `Agent must be synced with ${typedAgent.provider === "vapi" ? "VAPI" : "Retell"} before making outbound calls. Save the agent with an API key first.`,
+        `Agent must be synced with ${providerName} before making outbound calls. Save the agent with an API key first.`,
         400
       )
     }
@@ -580,6 +671,129 @@ export async function POST(request: NextRequest, { params }: RouteContext) {
         customerNumber,
         fromNumber: outboundPhoneNumber,
         usedSharedOutbound: false,
+        message: "Outbound call initiated successfully",
+      })
+    }
+
+    // ============================================================================
+    // HANDLE INSPRA OUTBOUND CALL
+    // ============================================================================
+
+    if (typedAgent.provider === "inspra") {
+      const integrationDetails = await getInspraIntegrationDetails(typedAgent)
+      if (!integrationDetails) {
+        return apiError(
+          "No Inspra API key configured. Add one in the integration settings.",
+          400
+        )
+      }
+
+      const { secretKey, config: inspraConfig } = integrationDetails
+
+      // Resolve CLI phone number for Inspra outbound calls.
+      // Priority:
+      // 1. Agent's assigned phone number IF it's an Inspra-provider number
+      // 2. Inspra integration's shared_outbound_phone_number (from org config)
+      // 3. Agent's assigned phone number from any provider (with warning)
+      let resolvedCli: string | undefined = undefined
+      let cliSource = ""
+
+      if (typedAgent.assigned_phone_number_id) {
+        const { data: phoneNumber } = await ctx.adminClient
+          .from("phone_numbers")
+          .select("id, phone_number, provider, external_id")
+          .eq("id", typedAgent.assigned_phone_number_id)
+          .single()
+
+        if (phoneNumber?.phone_number) {
+          if (phoneNumber.provider === "inspra") {
+            resolvedCli = phoneNumber.phone_number
+            cliSource = "agent-assigned-inspra-number"
+          } else {
+            console.warn(
+              `[OutboundCall] Inspra agent has phone number from different provider: ${phoneNumber.provider}. ` +
+              `This may not work — Inspra requires a CLI registered on its telephony system.`
+            )
+          }
+        }
+      }
+
+      // Fallback: Use the shared outbound phone from Inspra integration config
+      if (!resolvedCli) {
+        const sharedOutbound = (inspraConfig as Record<string, unknown>)?.shared_outbound_phone_number as string | undefined
+        if (sharedOutbound) {
+          resolvedCli = sharedOutbound
+          cliSource = "inspra-integration-config"
+          console.log("[OutboundCall] Using Inspra integration shared outbound phone as CLI:", resolvedCli)
+        }
+      }
+
+      // Last resort: use any assigned phone number regardless of provider
+      if (!resolvedCli) {
+        if (typedAgent.assigned_phone_number_id) {
+          const { data: phoneNumber } = await ctx.adminClient
+            .from("phone_numbers")
+            .select("id, phone_number, provider")
+            .eq("id", typedAgent.assigned_phone_number_id)
+            .single()
+
+          if (phoneNumber?.phone_number) {
+            resolvedCli = phoneNumber.phone_number
+            cliSource = `fallback-${phoneNumber.provider}-number`
+            console.warn(
+              `[OutboundCall] Using ${phoneNumber.provider} phone number as Inspra CLI (may not connect). ` +
+              `Configure an Inspra outbound phone number in the Inspra integration settings.`
+            )
+          }
+        }
+
+        if (!resolvedCli && typedAgent.external_phone_number) {
+          resolvedCli = typedAgent.external_phone_number
+          cliSource = "agent-external-phone"
+        }
+      }
+
+      if (!resolvedCli) {
+        return apiError(
+          "No Inspra outbound phone number configured. " +
+          "Set a shared outbound phone number in the Inspra integration settings, " +
+          "or assign an Inspra phone number to this agent.",
+          400
+        )
+      }
+
+      console.log("[OutboundCall] Inspra - Creating outbound call:", {
+        agentId: typedAgent.external_agent_id,
+        cli: resolvedCli,
+        cliSource,
+        phone: customerNumber,
+      })
+
+      const callResult = await createInspraOutboundCall({
+        apiKey: secretKey,
+        agentId: typedAgent.external_agent_id,
+        cli: resolvedCli,
+        phone: customerNumber,
+      })
+
+      console.log("[OutboundCall] Inspra call result:", JSON.stringify(callResult, null, 2))
+
+      if (!callResult.success || !callResult.data) {
+        return apiError(
+          callResult.error || "Failed to create outbound call",
+          500
+        )
+      }
+
+      return apiResponse({
+        success: true,
+        provider: "inspra",
+        callId: callResult.data.phoneNumber,
+        status: callResult.data.status,
+        customerNumber,
+        fromNumber: resolvedCli,
+        cliSource,
+        usedSharedOutbound: cliSource === "inspra-integration-config",
         message: "Outbound call initiated successfully",
       })
     }

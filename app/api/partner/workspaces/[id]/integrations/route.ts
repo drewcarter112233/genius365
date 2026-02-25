@@ -17,7 +17,7 @@ interface RouteContext {
 
 // Validation schema for assigning integration
 const assignIntegrationSchema = z.object({
-  provider: z.enum(["vapi", "retell", "algolia", "google_calendar", "elevenlabs"]),
+  provider: z.enum(["vapi", "retell", "algolia", "google_calendar", "elevenlabs", "inspra"]),
   partner_integration_id: z.string().uuid(),
 })
 

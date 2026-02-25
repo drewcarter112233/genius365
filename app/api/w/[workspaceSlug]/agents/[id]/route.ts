@@ -11,6 +11,7 @@ import {
 import { updateWorkspaceAgentSchema } from "@/types/api.types"
 import { safeVapiSync, shouldSyncToVapi } from "@/lib/integrations/vapi/agent/sync"
 import { safeRetellSync, shouldSyncToRetell } from "@/lib/integrations/retell/agent/sync"
+import { safeInspraSync, shouldSyncToInspra } from "@/lib/integrations/inspra/agent/sync"
 import { bindPhoneNumberToVapiAssistant, unbindPhoneNumberFromVapiAssistant } from "@/lib/integrations/vapi/agent/response"
 import type { AIAgent } from "@/types/database.types"
 import { prisma } from "@/lib/prisma"
@@ -328,7 +329,21 @@ export async function PATCH(request: NextRequest, { params }: RouteContext) {
           syncedAgent = syncResult.agent
         } else if (!syncResult.success) {
           console.error("[AgentUpdate] Retell sync failed:", syncResult.error)
-          // Update sync status to error
+          await ctx.adminClient
+            .from("ai_agents")
+            .update({ 
+              sync_status: "error", 
+              last_sync_error: syncResult.error,
+              needs_resync: true,
+            })
+            .eq("id", id)
+        }
+      } else if (typedAgent.provider === "inspra" && shouldSyncToInspra(typedAgent)) {
+        const syncResult = await safeInspraSync(typedAgent, operation)
+        if (syncResult.success && syncResult.agent) {
+          syncedAgent = syncResult.agent
+        } else if (!syncResult.success) {
+          console.error("[AgentUpdate] Inspra sync failed:", syncResult.error)
           await ctx.adminClient
             .from("ai_agents")
             .update({ 
@@ -493,6 +508,12 @@ export async function DELETE(request: NextRequest, { params }: RouteContext) {
       shouldSyncToRetell(typedExisting)
     ) {
       await safeRetellSync(typedExisting, "delete")
+    } else if (
+      typedExisting.provider === "inspra" &&
+      typedExisting.external_agent_id &&
+      shouldSyncToInspra(typedExisting)
+    ) {
+      await safeInspraSync(typedExisting, "delete")
     }
 
     // Delete the agent's Google Calendar if it exists

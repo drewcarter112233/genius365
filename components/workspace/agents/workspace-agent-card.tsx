@@ -57,6 +57,10 @@ const providerConfig: Record<string, { color: string; gradient: string }> = {
     color: "text-blue-600 dark:text-blue-400",
     gradient: "from-blue-500/20 via-blue-500/10 to-transparent",
   },
+  inspra: {
+    color: "text-emerald-600 dark:text-emerald-400",
+    gradient: "from-emerald-500/20 via-emerald-500/10 to-transparent",
+  },
 }
 
 const directionConfig: Record<"inbound" | "outbound", { icon: typeof PhoneIncoming; label: string; color: string; bgColor: string }> = {
@@ -116,7 +120,7 @@ export function WorkspaceAgentCard({ agent, onDelete, onToggleActive }: Workspac
       {/* Gradient accent at top */}
       <div className={cn(
         "absolute top-0 left-0 right-0 h-1 bg-linear-to-r",
-        agent.provider === "vapi" ? "from-purple-500 via-purple-400 to-purple-600" : "from-blue-500 via-blue-400 to-blue-600"
+        agent.provider === "vapi" ? "from-purple-500 via-purple-400 to-purple-600" : agent.provider === "inspra" ? "from-emerald-500 via-emerald-400 to-emerald-600" : "from-blue-500 via-blue-400 to-blue-600"
       )} />
       
       {/* Subtle background pattern */}
@@ -157,7 +161,7 @@ export function WorkspaceAgentCard({ agent, onDelete, onToggleActive }: Workspac
                   className={cn(
                     "text-[10px] font-medium uppercase tracking-wide px-1.5 py-0",
                     providerStyle?.color,
-                    agent.provider === "vapi" ? "bg-purple-500/10" : "bg-blue-500/10"
+                    agent.provider === "vapi" ? "bg-purple-500/10" : agent.provider === "inspra" ? "bg-emerald-500/10" : "bg-blue-500/10"
                   )}
                 >
                   {agent.provider}

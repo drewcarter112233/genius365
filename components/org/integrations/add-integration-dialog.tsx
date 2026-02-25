@@ -21,12 +21,13 @@ import { ScrollArea } from "@/components/ui/scroll-area"
 interface AddIntegrationDialogProps {
   open: boolean
   onOpenChange: (open: boolean) => void
-  provider: "vapi" | "retell" | "algolia" | "google_calendar" | "elevenlabs" | null
+  provider: "vapi" | "retell" | "inspra" | "algolia" | "google_calendar" | "elevenlabs" | null
 }
 
 const PROVIDER_LABELS = {
   vapi: "Vapi",
   retell: "Retell AI",
+  inspra: "Inspra",
   algolia: "Algolia",
   google_calendar: "Google Calendar",
   elevenlabs: "ElevenLabs",

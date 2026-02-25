@@ -53,11 +53,11 @@ export function useOutboundCallValidation(agent: AIAgent): OutboundCallValidatio
   }
 
   // Check if provider supports outbound calls
-  if (agent.provider !== "vapi" && agent.provider !== "retell") {
+  if (agent.provider !== "vapi" && agent.provider !== "retell" && agent.provider !== "inspra") {
     return {
       canCall: false,
       reason: "Outbound not supported",
-      solution: "Only VAPI and Retell agents can make outbound calls.",
+      solution: "Only VAPI, Retell, and Inspra agents can make outbound calls.",
       isLoading: false,
     }
   }
@@ -92,21 +92,24 @@ export function useOutboundCallValidation(agent: AIAgent): OutboundCallValidatio
     }
   }
 
-  // Check for phone number configuration at AGENT level
-  // For outbound agents, we require an agent-level phone number to be assigned
-  // The shared outbound number at workspace level should NOT be used as automatic fallback
-  // because users expect explicit phone number selection for outbound calls
+  // Check for phone number configuration
+  // For Inspra agents, also accept the integration-level shared outbound phone
   const hasAgentPhone = !!(
     agent.assigned_phone_number_id ||
     agent.external_phone_number ||
     (agent.config as any)?.telephony?.vapi_phone_number_id
   )
+  const hasInspraSharedPhone = agent.provider === "inspra" && integrationConfig?.has_shared_outbound_phone
 
-  if (!hasAgentPhone) {
+  if (!hasAgentPhone && !hasInspraSharedPhone) {
+    const solution = agent.provider === "inspra"
+      ? "Set a shared outbound phone number in the Inspra integration settings (Org > Integrations), or assign an Inspra phone number to this agent."
+      : "Assign a phone number to this agent in the agent configuration."
+
     return {
       canCall: false,
       reason: "No phone number configured",
-      solution: "Assign a phone number to this agent in the agent configuration.",
+      solution,
       isLoading: false,
     }
   }

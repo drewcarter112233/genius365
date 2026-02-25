@@ -105,7 +105,7 @@ interface FunctionToolEditorProps {
   tools: FunctionTool[]
   onChange: (tools: FunctionTool[]) => void
   disabled?: boolean
-  provider?: "vapi" | "retell"
+  provider?: "vapi" | "retell" | "inspra"
   calendarSettings?: CalendarToolSettings
   onCalendarSettingsChange?: (settings: CalendarToolSettings) => void
   workspaceSlug?: string // For calendar existing calendar selection
@@ -421,7 +421,7 @@ interface ToolEditDialogProps {
   tool: FunctionTool | null
   existingNames: string[]
   isCustomFunction?: boolean
-  provider?: "vapi" | "retell"
+  provider?: "vapi" | "retell" | "inspra"
 }
 
 function ToolEditDialog({ open, onOpenChange, onSave, tool, existingNames, isCustomFunction, provider = "vapi" }: ToolEditDialogProps) {

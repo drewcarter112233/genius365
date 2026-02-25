@@ -6,6 +6,7 @@ import { createAuditLog, getRequestMetadata } from "@/lib/audit"
 import type { AgentProvider, AIAgent } from "@/types/database.types"
 import { safeVapiSync } from "@/lib/integrations/vapi/agent/sync"
 import { safeRetellSync } from "@/lib/integrations/retell/agent/sync"
+import { safeInspraSync } from "@/lib/integrations/inspra/agent/sync"
 import { prisma } from "@/lib/prisma"
 import { setupAgentCalendar } from "@/lib/integrations/calendar"
 
@@ -306,6 +307,20 @@ export async function POST(request: NextRequest, { params }: RouteContext) {
         } else {
           // Sync returned success but no agent - shouldn't happen, log warning
           console.warn("[AgentCreate] Retell sync returned success but no agent data")
+        }
+      } else if (validation.data.provider === "inspra") {
+        const syncResult = await safeInspraSync(agent as AIAgent, "create")
+        if (syncResult.success && syncResult.agent) {
+          syncedAgent = syncResult.agent as any
+        } else if (!syncResult.success) {
+          console.error("[AgentCreate] Inspra sync failed:", syncResult.error)
+          await ctx.adminClient
+            .from("ai_agents")
+            .update({ sync_status: "error", last_sync_error: syncResult.error })
+            .eq("id", agent.id)
+          syncedAgent = { ...agent, sync_status: "error", last_sync_error: syncResult.error } as any
+        } else {
+          console.warn("[AgentCreate] Inspra sync returned success but no agent data")
         }
       }
     }

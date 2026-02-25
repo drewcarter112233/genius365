@@ -16,7 +16,7 @@ import { Switch } from "@/components/ui/switch"
 import { Badge } from "@/components/ui/badge"
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs"
 import { ScrollArea } from "@/components/ui/scroll-area"
-import { Loader2, Key, Globe, Eye, EyeOff, Building2, Star } from "lucide-react"
+import { Loader2, Key, Globe, Eye, EyeOff, Building2, Star, Phone } from "lucide-react"
 import {
   usePartnerIntegration,
   useUpdatePartnerIntegration,
@@ -30,9 +30,10 @@ interface ManageIntegrationDialogProps {
   integration: PartnerIntegration | null
 }
 
-const PROVIDER_LABELS = {
+const PROVIDER_LABELS: Record<string, string> = {
   vapi: "Vapi",
   retell: "Retell AI",
+  inspra: "Inspra",
   algolia: "Algolia",
   google_calendar: "Google Calendar",
   elevenlabs: "ElevenLabs",
@@ -55,12 +56,15 @@ export function ManageIntegrationDialog({ open, onOpenChange, integration }: Man
   const [algoliaSearchKey, setAlgoliaSearchKey] = useState("")
   const [algoliaIndex, setAlgoliaIndex] = useState("")
 
+  // Inspra-specific fields
+  const [inspraOutboundPhone, setInspraOutboundPhone] = useState("")
+
   // Reset form when integration changes
   useEffect(() => {
     if (integration) {
       setName(integration.name)
       setIsActive(integration.is_active)
-      setSecretKey("") // Don't show actual key
+      setSecretKey("")
       setPublicKey("")
       
       // Algolia config
@@ -70,6 +74,12 @@ export function ManageIntegrationDialog({ open, onOpenChange, integration }: Man
         setAlgoliaIndex(config.call_logs_index || "")
         setAlgoliaAdminKey("")
         setAlgoliaSearchKey("")
+      }
+
+      // Inspra config
+      if (integration.provider === "inspra" && integration.config) {
+        const config = integration.config as any
+        setInspraOutboundPhone(config.shared_outbound_phone_number || "")
       }
     }
   }, [integration])
@@ -112,6 +122,14 @@ export function ManageIntegrationDialog({ open, onOpenChange, integration }: Man
           payload.config = {
             elevenlabs_api_key: secretKey,
           }
+        }
+      } else if (integration.provider === "inspra") {
+        if (secretKey) {
+          payload.default_secret_key = secretKey
+        }
+        payload.config = {
+          ...(integration.config as Record<string, unknown> || {}),
+          shared_outbound_phone_number: inspraOutboundPhone.trim() || undefined,
         }
       } else {
         if (secretKey) {
@@ -275,6 +293,57 @@ export function ManageIntegrationDialog({ open, onOpenChange, integration }: Man
                         ElevenLabs Settings → API Keys
                       </a>
                     </p>
+                  </div>
+                </>
+              ) : integration?.provider === "inspra" ? (
+                // Inspra fields
+                <>
+                  <div className="space-y-2">
+                    <Label htmlFor="edit-secret-key" className="flex items-center gap-2">
+                      <Key className="h-4 w-4" />
+                      Inspra API Key
+                    </Label>
+                    <div className="relative">
+                      <Input
+                        id="edit-secret-key"
+                        type={showSecretKey ? "text" : "password"}
+                        placeholder="Enter new key to update (leave empty to keep current)"
+                        value={secretKey}
+                        onChange={(e) => setSecretKey(e.target.value)}
+                      />
+                      <Button
+                        type="button"
+                        variant="ghost"
+                        size="icon"
+                        className="absolute right-0 top-0 h-full px-3"
+                        onClick={() => setShowSecretKey(!showSecretKey)}
+                      >
+                        {showSecretKey ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
+                      </Button>
+                    </div>
+                    {integration.has_default_secret_key && (
+                      <p className="text-xs text-green-600">✓ API key configured</p>
+                    )}
+                  </div>
+
+                  <div className="space-y-2">
+                    <Label htmlFor="edit-inspra-outbound-phone" className="flex items-center gap-2">
+                      <Phone className="h-4 w-4" />
+                      Outbound Phone Number (CLI)
+                    </Label>
+                    <Input
+                      id="edit-inspra-outbound-phone"
+                      placeholder="+61400000000"
+                      value={inspraOutboundPhone}
+                      onChange={(e) => setInspraOutboundPhone(e.target.value)}
+                    />
+                    {inspraOutboundPhone ? (
+                      <p className="text-xs text-green-600">✓ Outbound phone configured</p>
+                    ) : (
+                      <p className="text-xs text-amber-600">
+                        Required for outbound calls. Enter the phone number registered in your Inspra account (E.164 format).
+                      </p>
+                    )}
                   </div>
                 </>
               ) : (

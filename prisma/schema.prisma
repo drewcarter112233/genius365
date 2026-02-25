@@ -32,6 +32,7 @@ datasource db {
 enum AgentProvider {
   vapi
   retell
+  inspra
   @@map("agent_provider")
   @@schema("public")
 }
@@ -153,6 +154,7 @@ enum PhoneNumberProvider {
   vapi
   retell
   twilio
+  inspra
   @@map("phone_number_provider")
   @@schema("public")
 }

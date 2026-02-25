@@ -1,6 +1,6 @@
 # Genius365 - Codebase Reference
 
-> **Genius365** is a white-label AI Voice Agent Management Platform for agencies. It enables organizations to manage AI voice agents across multiple providers (VAPI, Retell) with full multi-tenancy, white-labeling, workspace isolation, campaign management, billing, and telephony support.
+> **Genius365** is a white-label AI Voice Agent Management Platform for agencies. It enables organizations to manage AI voice agents across multiple providers (VAPI, Retell, Inspra) with full multi-tenancy, white-labeling, workspace isolation, campaign management, billing, and telephony support.
 
 ---
 
@@ -42,7 +42,7 @@ Genius365 is a SaaS platform that allows agencies to create, manage, and deploy 
 | ORM | Prisma | 6.19.1 |
 | Authentication | Supabase Auth | 2.87.1 |
 | State Management | TanStack React Query + Zustand | 5.90 / 5.0 |
-| Voice Providers | VAPI, Retell | 2.5 / 4.66 |
+| Voice Providers | VAPI, Retell, Inspra | 2.5 / 4.66 / REST |
 | Payments | Stripe | 20.0 |
 | Search | Algolia | 5.46 |
 | Caching | Upstash Redis | 1.36 |
@@ -77,6 +77,7 @@ graph TB
     subgraph external ["External Services"]
         VAPI["VAPI"]
         Retell["Retell AI"]
+        Inspra["Inspra AI"]
         Stripe["Stripe"]
         Algolia["Algolia"]
         GCal["Google Calendar"]
@@ -86,6 +87,7 @@ graph TB
 
     NextJS --> VAPI
     NextJS --> Retell
+    NextJS --> Inspra
     NextJS --> Stripe
     NextJS --> Algolia
     NextJS --> GCal
@@ -165,7 +167,7 @@ genius365/                          # Root workspace
 │   │   ├── api/                    # API route handlers (137 routes)
 │   │   │   ├── w/[workspaceSlug]/  # Workspace-scoped API routes
 │   │   │   ├── partner/            # Partner/org API routes
-│   │   │   ├── webhooks/           # Webhook handlers (VAPI, Retell, Stripe, MCP)
+│   │   │   ├── webhooks/           # Webhook handlers (VAPI, Retell, Inspra, Stripe, MCP)
 │   │   │   ├── auth/               # Authentication routes
 │   │   │   ├── public/             # Public API routes
 │   │   │   ├── cron/               # Cron job handlers
@@ -189,8 +191,14 @@ genius365/                          # Root workspace
 │   │   ├── integrations/           # Third-party integrations
 │   │   │   ├── vapi/               # VAPI: agent sync, calls, batch-calls
 │   │   │   ├── retell/             # Retell: agent sync, calls, phone numbers
+│   │   │   ├── inspra/             # Inspra: agent sync, calls, native batch API
+│   │   │   │   ├── agent/          # Agent CRUD, mapper, sync, response
+│   │   │   │   ├── calls.ts        # Single call creation, logs, polling
+│   │   │   │   ├── batch-calls.ts  # Native batch API (create/pause/resume/terminate)
+│   │   │   │   ├── types.ts        # Inspra API type definitions
+│   │   │   │   └── index.ts        # Barrel exports
 │   │   │   ├── calendar/           # Google Calendar integration
-│   │   │   ├── function_tools/     # Function tool registries (VAPI/Retell)
+│   │   │   ├── function_tools/     # Function tool registries (VAPI/Retell/Inspra)
 │   │   │   ├── mcp/               # MCP server client
 │   │   │   └── elevenlabs/         # ElevenLabs voice listing
 │   │   ├── hooks/                  # React hooks (~50 files)
@@ -320,7 +328,7 @@ erDiagram
 
 | Enum | Values | Table Mapping |
 |------|--------|---------------|
-| `AgentProvider` | `vapi`, `retell` | `agent_provider` |
+| `AgentProvider` | `vapi`, `retell`, `inspra` | `agent_provider` |
 | `VoiceProvider` | `elevenlabs`, `deepgram`, `azure`, `openai`, `cartesia` | `voice_provider` |
 | `ModelProvider` | `openai`, `anthropic`, `google`, `groq` | `model_provider` |
 | `TranscriberProvider` | `deepgram`, `assemblyai`, `openai` | `transcriber_provider` |
@@ -333,7 +341,7 @@ erDiagram
 | `SyncStatus` | `not_synced`, `pending`, `synced`, `error` | `sync_status` |
 | `AgentDirection` | `inbound`, `outbound` | `agent_direction` |
 | `PhoneNumberStatus` | `available`, `assigned`, `pending`, `inactive`, `error` | `phone_number_status` |
-| `PhoneNumberProvider` | `sip`, `vapi`, `retell`, `twilio` | `phone_number_provider` |
+| `PhoneNumberProvider` | `sip`, `vapi`, `retell`, `twilio`, `inspra` | `phone_number_provider` |
 | `LeadStatus` | `new`, `contacted`, `qualified`, `converted`, `lost`, `nurturing` | `lead_status` |
 | `LeadSource` | `voice_agent`, `manual`, `import`, `api`, `webhook` | `lead_source` |
 | `KnowledgeDocumentType` | `document`, `faq`, `product_info`, `policy`, `script`, `other` | `knowledge_document_type` |
@@ -411,7 +419,7 @@ Relations: `partner`, `members`, `invitations`, `agents`, `conversations`, `inte
 | `workspaceId` | UUID? | FK to Workspace |
 | `name` | String | Agent name |
 | `description` | String? | Description |
-| `provider` | AgentProvider | `vapi` or `retell` |
+| `provider` | AgentProvider | `vapi`, `retell`, or `inspra` |
 | `voiceProvider` | VoiceProvider? | Voice synthesis provider |
 | `modelProvider` | ModelProvider? | LLM provider |
 | `transcriberProvider` | TranscriberProvider? | Speech-to-text provider |
@@ -482,13 +490,13 @@ Relations: `partnerMembers`, `createdAgents`, `followedUpConversations`, `create
 
 #### Integration Models
 
-**`PartnerIntegration`** (`partner_integrations`) - Org-level API keys for VAPI/Retell/Algolia.
+**`PartnerIntegration`** (`partner_integrations`) - Org-level API keys for VAPI/Retell/Inspra/Algolia/ElevenLabs.
 
 | Field | Type | Description |
 |-------|------|-------------|
 | `id` | UUID | Primary key |
 | `partnerId` | UUID | FK to Partner |
-| `provider` | String(50) | `vapi`, `retell`, `algolia` |
+| `provider` | String(50) | `vapi`, `retell`, `inspra`, `algolia`, `elevenlabs`, `google_calendar` |
 | `name` | String(255) | Display name (e.g., "Production VAPI") |
 | `apiKeys` | JSON | `{ default_secret_key, default_public_key, additional_keys }` |
 | `isDefault` | Boolean | Auto-assigned to new workspaces |
@@ -681,8 +689,10 @@ The application has **137 API route handlers** organized by domain. All routes u
 |--------|-------|-------------|
 | POST | `/api/webhooks/w/[workspaceId]/vapi` | VAPI call event webhook (workspace-scoped) |
 | POST | `/api/webhooks/w/[workspaceId]/retell` | Retell call event webhook (workspace-scoped) |
+| POST | `/api/webhooks/w/[workspaceId]/inspra` | Inspra call event webhook (workspace-scoped) |
 | POST | `/api/webhooks/vapi` | VAPI webhook (global) |
 | POST | `/api/webhooks/retell` | Retell webhook (global) |
+| POST | `/api/webhooks/inspra` | Inspra webhook (global, auto-routes to workspace handler) |
 | POST | `/api/webhooks/stripe` | Stripe payment event webhook |
 | POST | `/api/webhooks/mcp/execute` | MCP tool execution webhook |
 
@@ -1087,6 +1097,17 @@ getAllValidationErrors(error: ZodError)       // All validation errors
 - **`calls.ts`** - Outbound call creation via Retell SDK.
 - **`phone-numbers.ts`** - Phone number management via Retell.
 
+### `lib/integrations/inspra/` - Inspra Integration
+
+- **`agent/config.ts`** - Inspra API client (CRUD: create/update/delete/get agents via REST API with Bearer token auth).
+- **`agent/mapper.ts`** - Maps internal `AgentConfig` to Inspra's flat format (`agentName`, `prompt`, `firstSay`, `llmModel`, `voiceId`, `voiceSource`, `functions[]`, `webhooks[]`).
+- **`agent/sync.ts`** - `safeInspraSync()` orchestrator with API key resolution from `partner_integrations`, sync status management.
+- **`agent/response.ts`** - Response processor for storing `external_agent_id`, merged config, and webhook URLs.
+- **`calls.ts`** - Outbound call creation (`POST /call`), call log fetching (`GET /call/{id}`), listing (`GET /call`), polling for completion, `mapInspraCallToConversation()`.
+- **`batch-calls.ts`** - Native batch API integration: `createInspraBatch()` (`POST /batch`), `pauseInspraBatch()`, `resumeInspraBatch()`, `terminateInspraBatch()`.
+- **`types.ts`** - Full TypeScript interfaces for all Inspra API request/response schemas.
+- **`index.ts`** - Barrel exports for the entire module.
+
 ### `lib/integrations/calendar/` - Google Calendar (11 files)
 
 - **`google-calendar.ts`** - Core Google Calendar API client.
@@ -1108,7 +1129,10 @@ getAllValidationErrors(error: ZodError)       // All validation errors
 - **`retell/registry.ts`** - Retell function tool registry.
 - **`retell/mapper.ts`** - Maps tools to Retell format.
 - **`retell/types.ts`** - Retell tool type definitions.
-- **`types.ts`** - Shared function tool types.
+- **`inspra/registry.ts`** - Inspra function tool registry (custom_function, end_call, calendar).
+- **`inspra/mapper.ts`** - Maps `FunctionTool` to Inspra's `AgentFunction` format (`type`, `name`, `eventKey`, `functionPrompt`).
+- **`inspra/types.ts`** - Inspra function tool type definitions.
+- **`types.ts`** - Shared function tool types (includes `inspra?: boolean` in `ToolProviderSupport`).
 
 ### `lib/integrations/mcp/` - MCP Client
 
@@ -1188,7 +1212,7 @@ Centralized environment variable access with required/optional validation. See [
 
 ## 10. Integration Architecture
 
-Genius365 uses a two-tier integration model for managing external provider API keys. See `lib/integrations/README.md` for full details.
+Genius365 uses a two-tier integration model for managing external provider API keys (VAPI, Retell, Inspra, Algolia, ElevenLabs). See `lib/integrations/README.md` for full details.
 
 ### Org-Level Integrations (Recommended)
 
@@ -1205,7 +1229,7 @@ graph LR
 1. Org admin creates integration at `/org/integrations`
 2. Integration optionally marked as default (auto-assigned to new workspaces)
 3. Org admin assigns integrations to workspaces
-4. Agent sync operations fetch keys via: `workspace` -> `workspace_integration_assignments` -> `partner_integrations`
+4. Agent sync operations (VAPI/Retell/Inspra) fetch keys via: `workspace` -> `workspace_integration_assignments` -> `partner_integrations`
 
 ### Workspace-Level Integrations (Deprecated)
 
@@ -1269,7 +1293,7 @@ stateDiagram-v2
 3. Recipients inserted into `call_recipients` table
 4. Campaign starts: queue entry created in `campaign_queue`
 5. Cron (`/api/cron/process-campaigns`) processes chunks via `processQueueChunk()`
-6. Each chunk calls VAPI or Retell to create outbound calls (5 concurrent per chunk)
+6. Each chunk calls VAPI, Retell, or Inspra to create outbound calls (5 concurrent per chunk; Inspra supports native batch API)
 7. Webhooks update call status as calls progress
 8. Campaign completes when all recipients are processed
 
@@ -1282,7 +1306,7 @@ sequenceDiagram
     participant DB as Database
     participant Sync as Agent Sync
     participant Keys as Key Resolver
-    participant Provider as VAPI/Retell
+    participant Provider as VAPI/Retell/Inspra
 
     UI->>API: Create/Update Agent
     API->>DB: Save agent record
@@ -1301,7 +1325,7 @@ sequenceDiagram
 ```mermaid
 sequenceDiagram
     participant Caller as Phone/Browser
-    participant Provider as VAPI/Retell
+    participant Provider as VAPI/Retell/Inspra
     participant WH as Webhook Handler
     participant DB as Database
     participant Algolia as Algolia
@@ -1500,4 +1524,4 @@ npm run test:ui        # Visual UI runner
 
 ---
 
-*Last updated: February 2026*
+*Last updated: February 25, 2026* (Inspra voice provider integration added)

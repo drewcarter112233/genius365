@@ -88,5 +88,17 @@ export function useTestCallValidation(agent: AIAgent): TestCallValidation {
     }
   }
 
+  if (agent.provider === "inspra") {
+    // Inspra needs secret key (Bearer token)
+    if (!assignedIntegration.has_secret_key) {
+      return {
+        canCall: false,
+        reason: "No secret API key",
+        solution: "Contact your org admin to add an Inspra API key to the integration.",
+        isLoading: false,
+      }
+    }
+  }
+
   return { canCall: true, isLoading: false }
 }

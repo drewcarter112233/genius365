@@ -1305,7 +1305,7 @@ export type Database = {
       generate_slug: { Args: { input_text: string }; Returns: string }
     }
     Enums: {
-      agent_provider: "vapi" | "retell"
+      agent_provider: "vapi" | "retell" | "inspra"
       agent_direction: "inbound" | "outbound"
       call_direction: "inbound" | "outbound"
       call_status:
@@ -1324,7 +1324,7 @@ export type Database = {
       model_provider: "openai" | "anthropic" | "google" | "groq"
       partner_request_status: "pending" | "approved" | "rejected" | "provisioning"
       phone_number_status: "available" | "assigned" | "pending" | "inactive" | "error"
-      phone_number_provider: "sip" | "vapi" | "retell" | "twilio"
+      phone_number_provider: "sip" | "vapi" | "retell" | "twilio" | "inspra"
       plan_tier: "starter" | "professional" | "enterprise" | "custom"
       resource_type:
         | "voice_minutes"
@@ -1466,7 +1466,7 @@ export type CompositeTypes<
 export const Constants = {
   public: {
     Enums: {
-      agent_provider: ["vapi", "retell"],
+      agent_provider: ["vapi", "retell", "inspra"],
       call_direction: ["inbound", "outbound"],
       call_status: [
         "initiated",
@@ -2136,6 +2136,22 @@ export const retellIntegrationConfigSchema = z.object({
   default_outbound_agent_id: z.string().optional(),
 })
 
+/**
+ * Configuration for Inspra workspace integration
+ * Stored in workspace_integrations.config for provider="inspra"
+ */
+export interface InspraIntegrationConfig {
+  /** Shared outbound phone number (E.164 format) */
+  shared_outbound_phone_number?: string
+}
+
+/**
+ * Zod schema for InspraIntegrationConfig validation
+ */
+export const inspraIntegrationConfigSchema = z.object({
+  shared_outbound_phone_number: z.string().optional(),
+})
+
 // ============================================================================
 // WORKSPACE CUSTOM VARIABLES
 // ============================================================================
@@ -2359,7 +2375,7 @@ export const agentCustomVariablesArraySchema = z.array(agentCustomVariableDefini
 
 export type AgentDirection = "inbound" | "outbound"
 export type PhoneNumberStatus = "available" | "assigned" | "pending" | "inactive" | "error"
-export type PhoneNumberProvider = "sip" | "vapi" | "retell" | "twilio"
+export type PhoneNumberProvider = "sip" | "vapi" | "retell" | "twilio" | "inspra"
 
 /**
  * SIP Trunk configuration for partner-level telephony
@@ -2428,7 +2444,7 @@ export interface PhoneNumber {
  */
 export const agentDirectionSchema = z.enum(["inbound", "outbound"])
 export const phoneNumberStatusSchema = z.enum(["available", "assigned", "pending", "inactive", "error"])
-export const phoneNumberProviderSchema = z.enum(["sip", "vapi", "retell", "twilio"])
+export const phoneNumberProviderSchema = z.enum(["sip", "vapi", "retell", "twilio", "inspra"])
 
 export const createSipTrunkSchema = z.object({
   name: z.string().min(1, "Name is required").max(255),

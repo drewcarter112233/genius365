@@ -60,7 +60,7 @@ export const calendarSettingsSchema = z.object({
 export const createWorkspaceAgentSchema = z.object({
   name: z.string().min(1, "Name is required").max(40, "Agent name must be 40 characters or less"),
   description: z.string().optional(),
-  provider: z.enum(["vapi", "retell"] as const),
+  provider: z.enum(["vapi", "retell", "inspra"] as const),
   voice_provider: z
     .enum(["elevenlabs", "deepgram", "azure", "openai", "cartesia"] as const)
     .optional(),

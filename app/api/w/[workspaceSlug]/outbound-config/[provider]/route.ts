@@ -8,7 +8,7 @@
 import { getWorkspaceContext } from "@/lib/api/workspace-auth"
 import { apiResponse, notFound, serverError, unauthorized } from "@/lib/api/helpers"
 import { prisma } from "@/lib/prisma"
-import type { VapiIntegrationConfig, RetellIntegrationConfig } from "@/types/database.types"
+import type { VapiIntegrationConfig, RetellIntegrationConfig, InspraIntegrationConfig } from "@/types/database.types"
 
 interface RouteContext {
   params: Promise<{ workspaceSlug: string; provider: string }>
@@ -31,6 +31,10 @@ function transformAssignmentWithOutboundConfig(assignment: any, provider: string
     const retellConfig = config as RetellIntegrationConfig
     hasSharedOutboundPhone = !!retellConfig?.shared_outbound_phone_number
     sharedOutboundPhoneNumber = retellConfig?.shared_outbound_phone_number
+  } else if (provider === "inspra") {
+    const inspraConfig = config as InspraIntegrationConfig
+    hasSharedOutboundPhone = !!inspraConfig?.shared_outbound_phone_number
+    sharedOutboundPhoneNumber = inspraConfig?.shared_outbound_phone_number
   }
 
   return {
@@ -54,8 +58,8 @@ export async function GET(request: Request, { params }: RouteContext) {
       return unauthorized()
     }
 
-    // Only support VAPI and Retell for outbound calls
-    if (provider !== "vapi" && provider !== "retell") {
+    // Only support VAPI, Retell, and Inspra for outbound calls
+    if (provider !== "vapi" && provider !== "retell" && provider !== "inspra") {
       return notFound("Provider not supported for outbound calls")
     }
 

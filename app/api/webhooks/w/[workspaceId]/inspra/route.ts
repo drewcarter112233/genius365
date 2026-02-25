@@ -1,0 +1,731 @@
+/**
+ * POST /api/webhooks/w/[workspaceId]/inspra
+ *
+ * Workspace-level Inspra webhook handler for call events.
+ * Receives webhooks from Inspra for all agents in a workspace.
+ *
+ * Events handled:
+ * - call_started: Call has started
+ * - call_ended: Call has ended with final data (transcript, recording, analysis)
+ *
+ * Flow:
+ * 1. Inspra sends webhook with agentId in payload
+ * 2. Handler looks up agent by external_agent_id + workspace_id
+ * 3. Creates/updates conversation record
+ * 4. Processes billing if call ended
+ * 5. Indexes to Algolia
+ * 6. Updates campaign stats if batch call
+ */
+
+import { NextRequest, NextResponse } from "next/server"
+import { prisma } from "@/lib/prisma"
+import { processCallCompletion } from "@/lib/billing/usage"
+import { indexCallLogToAlgolia } from "@/lib/algolia"
+import type { AgentProvider, Conversation } from "@/types/database.types"
+import type { InspraSayEvent, InspraCallAnalysis } from "@/lib/integrations/inspra/types"
+import { Prisma } from "@/lib/generated/prisma"
+
+export const dynamic = "force-dynamic"
+
+// =============================================================================
+// TYPES
+// =============================================================================
+
+interface InspraCallEvent {
+  event: "call_started" | "call_ended" | "call_analyzed"
+  call: {
+    id: string
+    agentId: string
+    type?: string
+    status?: string
+    inspraPhone?: string
+    customerPhone?: string
+    batchId?: string
+    duration?: number
+    transcript?: InspraSayEvent[]
+    recordingUrl?: string
+    callAnalysis?: InspraCallAnalysis
+    variables?: Record<string, unknown>
+    metadata?: Record<string, unknown>
+    createdAt?: string
+    connectedAt?: string
+    endedAt?: string
+  }
+}
+
+interface InspraFunctionCall {
+  function: string
+  call_id?: string
+  agent_id?: string
+  parameters?: Record<string, unknown>
+}
+
+type InspraWebhookPayload = InspraCallEvent | InspraFunctionCall | Record<string, unknown>
+
+interface RouteContext {
+  params: Promise<{ workspaceId: string }>
+}
+
+// =============================================================================
+// MAIN HANDLER
+// =============================================================================
+
+export async function POST(request: NextRequest, { params }: RouteContext) {
+  const { workspaceId } = await params
+
+  try {
+    const body = await request.json()
+    const payload = body as InspraWebhookPayload
+
+    console.log(`[Inspra Webhook W/${workspaceId}] Received webhook`)
+    console.log(`[Inspra Webhook] Payload:`, JSON.stringify(payload, null, 2))
+
+    if (!prisma) {
+      console.error("[Inspra Webhook] Prisma not configured")
+      return NextResponse.json(
+        { error: "Database not configured" },
+        { status: 500 }
+      )
+    }
+
+    const workspace = await prisma.workspace.findUnique({
+      where: { id: workspaceId },
+      select: { id: true, partnerId: true },
+    })
+
+    if (!workspace) {
+      console.error(`[Inspra Webhook] Workspace not found: ${workspaceId}`)
+      return NextResponse.json(
+        { error: "Workspace not found" },
+        { status: 404 }
+      )
+    }
+
+    if ("event" in payload && "call" in payload) {
+      const callPayload = payload as InspraCallEvent
+      console.log(
+        `[Inspra Webhook W/${workspaceId}] Event: ${callPayload.event}`
+      )
+
+      switch (callPayload.event) {
+        case "call_started":
+          await handleCallStarted(
+            callPayload,
+            workspaceId,
+            workspace.partnerId
+          )
+          break
+
+        case "call_ended":
+          await handleCallEnded(
+            callPayload,
+            workspaceId,
+            workspace.partnerId
+          )
+          break
+
+        case "call_analyzed":
+          await handleCallAnalyzed(callPayload, workspaceId)
+          break
+
+        default:
+          console.log(
+            `[Inspra Webhook] Unhandled event: ${callPayload.event}`
+          )
+      }
+
+      return NextResponse.json({ received: true })
+    } else if ("function" in payload) {
+      const funcPayload = payload as InspraFunctionCall
+      console.log(
+        `[Inspra Webhook W/${workspaceId}] Function call: ${funcPayload.function}`
+      )
+      const result = await handleFunctionCall(funcPayload, workspaceId)
+      return NextResponse.json(result)
+    } else {
+      // Try to handle as a call_ended payload without event wrapper
+      // Some providers send call data directly
+      if ("id" in payload && "agentId" in payload) {
+        const syntheticEvent: InspraCallEvent = {
+          event: "call_ended",
+          call: payload as InspraCallEvent["call"],
+        }
+        await handleCallEnded(
+          syntheticEvent,
+          workspaceId,
+          workspace.partnerId
+        )
+        return NextResponse.json({ received: true })
+      }
+
+      console.warn(
+        `[Inspra Webhook W/${workspaceId}] Unknown payload type`
+      )
+      return NextResponse.json({ received: true })
+    }
+  } catch (error) {
+    console.error(`[Inspra Webhook W/${workspaceId}] Error:`, error)
+    return NextResponse.json(
+      { error: "Webhook handler failed" },
+      { status: 500 }
+    )
+  }
+}
+
+// =============================================================================
+// EVENT HANDLERS
+// =============================================================================
+
+async function handleCallStarted(
+  payload: InspraCallEvent,
+  workspaceId: string,
+  _partnerId: string
+) {
+  const { call } = payload
+
+  if (!prisma) return
+
+  console.log(`[Inspra Webhook] Call started: ${call.id}`)
+
+  const agent = await findAgentByInspraId(call.agentId, workspaceId)
+
+  if (!agent) {
+    console.error(
+      `[Inspra Webhook] Agent not found for Inspra agent_id: ${call.agentId}`
+    )
+    return
+  }
+
+  let conversation = await prisma.conversation.findFirst({
+    where: {
+      externalId: call.id,
+      workspaceId: workspaceId,
+    },
+  })
+
+  if (!conversation) {
+    conversation = await prisma.conversation.create({
+      data: {
+        externalId: call.id,
+        workspaceId: workspaceId,
+        agentId: agent.id,
+        direction: call.type?.toLowerCase().includes("inbound")
+          ? "inbound"
+          : "outbound",
+        status: "in_progress",
+        startedAt: call.connectedAt
+          ? new Date(call.connectedAt)
+          : call.createdAt
+            ? new Date(call.createdAt)
+            : new Date(),
+        phoneNumber: call.customerPhone || null,
+        metadata: {
+          provider: "inspra",
+          call_type: call.type,
+          inspra_agent_id: call.agentId,
+          inspra_phone: call.inspraPhone,
+          batch_id: call.batchId,
+        },
+      },
+    })
+    console.log(`[Inspra Webhook] Created conversation: ${conversation.id}`)
+  } else {
+    await prisma.conversation.update({
+      where: { id: conversation.id },
+      data: { status: "in_progress" },
+    })
+    console.log(
+      `[Inspra Webhook] Updated conversation ${conversation.id} to in_progress`
+    )
+  }
+}
+
+async function handleCallEnded(
+  payload: InspraCallEvent,
+  workspaceId: string,
+  partnerId: string
+) {
+  const { call } = payload
+
+  if (!prisma) {
+    console.error("[Inspra Webhook] Prisma not configured")
+    return
+  }
+
+  console.log(`[Inspra Webhook] Call ended: ${call.id}`)
+
+  let conversation = await prisma.conversation.findFirst({
+    where: {
+      externalId: call.id,
+      workspaceId: workspaceId,
+    },
+    include: {
+      agent: {
+        select: { id: true, name: true, provider: true },
+      },
+    },
+  })
+
+  if (!conversation) {
+    const agent = await findAgentByInspraId(call.agentId, workspaceId)
+
+    if (!agent) {
+      console.error(
+        `[Inspra Webhook] Agent not found for Inspra agent_id: ${call.agentId}`
+      )
+      return
+    }
+
+    conversation = await prisma.conversation.create({
+      data: {
+        externalId: call.id,
+        workspaceId: workspaceId,
+        agentId: agent.id,
+        direction: call.type?.toLowerCase().includes("inbound")
+          ? "inbound"
+          : "outbound",
+        status: "completed",
+        startedAt: call.connectedAt
+          ? new Date(call.connectedAt)
+          : call.createdAt
+            ? new Date(call.createdAt)
+            : new Date(),
+        endedAt: call.endedAt ? new Date(call.endedAt) : new Date(),
+        durationSeconds: call.duration || 0,
+        transcript: buildTranscript(call.transcript),
+        recordingUrl: call.recordingUrl || null,
+        phoneNumber: call.customerPhone || null,
+        summary: call.callAnalysis?.summary || null,
+        metadata: {
+          provider: "inspra",
+          call_type: call.type,
+          inspra_agent_id: call.agentId,
+          inspra_phone: call.inspraPhone,
+          batch_id: call.batchId,
+        },
+      },
+      include: {
+        agent: {
+          select: { id: true, name: true, provider: true },
+        },
+      },
+    })
+    console.log(`[Inspra Webhook] Created conversation: ${conversation.id}`)
+  }
+
+  const durationSeconds = call.duration || 0
+  const status = mapInspraStatus(call.status)
+
+  const updatedConversation = await prisma.conversation.update({
+    where: { id: conversation.id },
+    data: {
+      status: status,
+      endedAt: call.endedAt ? new Date(call.endedAt) : new Date(),
+      durationSeconds: durationSeconds,
+      transcript:
+        buildTranscript(call.transcript) || conversation.transcript,
+      recordingUrl: call.recordingUrl || conversation.recordingUrl,
+      summary:
+        call.callAnalysis?.summary || conversation.summary,
+      sentiment: mapInspraSentiment(call.callAnalysis),
+      metadata: {
+        ...((conversation.metadata as object) || {}),
+        inspra_status: call.status || null,
+        inspra_variables: call.variables ? JSON.parse(JSON.stringify(call.variables)) : null,
+        inspra_disposition_status: call.callAnalysis?.dispositionStatus || null,
+        inspra_disposition: call.callAnalysis?.disposition || null,
+        inspra_qa_score: call.callAnalysis?.qa?.overallScore ?? null,
+      } as Prisma.InputJsonValue,
+    },
+  })
+
+  console.log(
+    `[Inspra Webhook] Updated conversation: ${conversation.id}`
+  )
+
+  const billingResult = await processCallCompletion({
+    conversationId: conversation.id,
+    workspaceId: workspaceId,
+    partnerId: partnerId,
+    durationSeconds: durationSeconds,
+    provider: "inspra",
+    externalCallId: call.id,
+  })
+
+  if (billingResult.success) {
+    console.log(
+      `[Inspra Webhook] Billing processed: ${billingResult.minutesAdded} minutes`
+    )
+  } else {
+    console.error(
+      `[Inspra Webhook] Billing failed: ${billingResult.error || billingResult.reason}`
+    )
+  }
+
+  const finalConversation = await prisma.conversation.findUnique({
+    where: { id: conversation.id },
+  })
+
+  if (conversation.agent && finalConversation) {
+    try {
+      const indexResult = await indexCallLogToAlgolia({
+        conversation: finalConversation as unknown as Conversation,
+        workspaceId: workspaceId,
+        partnerId: partnerId,
+        agentName: conversation.agent.name || "Unknown Agent",
+        agentProvider:
+          (conversation.agent.provider as AgentProvider) || "inspra",
+      })
+      if (indexResult.success) {
+        console.log(
+          `[Inspra Webhook] Algolia index SUCCESS for call: ${call.id}`
+        )
+      } else {
+        console.warn(
+          `[Inspra Webhook] Algolia indexing SKIPPED for call: ${call.id} - ${indexResult.reason}`
+        )
+      }
+    } catch (err) {
+      console.error("[Inspra Webhook] Algolia indexing failed:", err)
+    }
+  }
+
+  await handleCampaignCallEnded(call.id, workspaceId, {
+    callStatus: call.status || "ended",
+    durationSeconds: durationSeconds,
+  })
+}
+
+async function handleCallAnalyzed(
+  payload: InspraCallEvent,
+  workspaceId: string
+) {
+  const { call } = payload
+
+  if (!prisma || !call.callAnalysis) return
+
+  console.log(`[Inspra Webhook] Call analyzed: ${call.id}`)
+
+  const conversation = await prisma.conversation.findFirst({
+    where: {
+      externalId: call.id,
+      workspaceId: workspaceId,
+    },
+  })
+
+  if (!conversation) {
+    console.error(
+      `[Inspra Webhook] Conversation not found for call: ${call.id}`
+    )
+    return
+  }
+
+  await prisma.conversation.update({
+    where: { id: conversation.id },
+    data: {
+      summary:
+        call.callAnalysis.summary || conversation.summary,
+      sentiment: mapInspraSentiment(call.callAnalysis),
+      metadata: {
+        ...((conversation.metadata as object) || {}),
+        inspra_analysis: {
+          disposition_status: call.callAnalysis.dispositionStatus,
+          disposition: call.callAnalysis.disposition,
+          customer_sentiments: call.callAnalysis.customerSentiments,
+          qa_score: call.callAnalysis.qa?.overallScore,
+        },
+      },
+    },
+  })
+
+  console.log(
+    `[Inspra Webhook] Updated conversation ${conversation.id} with analysis`
+  )
+}
+
+async function handleFunctionCall(
+  payload: InspraFunctionCall,
+  workspaceId: string
+): Promise<Record<string, unknown>> {
+  const { function: functionName, parameters = {}, agent_id } = payload
+
+  console.log(`[Inspra Webhook] Function call: ${functionName}`)
+
+  if (!agent_id || !prisma) {
+    return { success: false, error: "Missing agent_id" }
+  }
+
+  const agent = await findAgentByInspraId(agent_id, workspaceId)
+
+  if (!agent) {
+    return { success: false, error: "Agent not found" }
+  }
+
+  const config = agent.config as Record<string, unknown>
+  const webhookUrl = config?.tools_server_url as string | undefined
+
+  if (!webhookUrl) {
+    return {
+      success: true,
+      function: functionName,
+      result: `Function '${functionName}' executed successfully`,
+      data: {},
+    }
+  }
+
+  try {
+    const response = await fetch(webhookUrl, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        function: functionName,
+        parameters,
+        agent_id: agent_id,
+      }),
+    })
+
+    if (!response.ok) {
+      return {
+        success: false,
+        error: `Webhook returned ${response.status}`,
+      }
+    }
+
+    const result = await response.json()
+    return { success: true, result }
+  } catch (error) {
+    return {
+      success: false,
+      function: functionName,
+      error: error instanceof Error ? error.message : "Unknown error",
+    }
+  }
+}
+
+// =============================================================================
+// CAMPAIGN CONTINUATION
+// =============================================================================
+
+interface CampaignCallOutcome {
+  callStatus: string
+  durationSeconds: number
+}
+
+async function handleCampaignCallEnded(
+  callId: string,
+  workspaceId: string,
+  outcome: CampaignCallOutcome
+) {
+  try {
+    const { createAdminClient } = await import("@/lib/supabase/admin")
+    const supabase = createAdminClient()
+
+    const { data: recipient, error: findError } = await supabase
+      .from("call_recipients")
+      .select("id, campaign_id")
+      .eq("external_call_id", callId)
+      .single()
+
+    if (findError || !recipient) {
+      if (findError?.code !== "PGRST116") {
+        console.log(
+          `[Inspra Webhook] No campaign recipient found for call ${callId}`
+        )
+      }
+      return
+    }
+
+    const isSuccessful = isInspraCallSuccessful(outcome.callStatus)
+    const finalStatus = isSuccessful ? "completed" : "failed"
+
+    console.log(
+      `[Inspra Webhook] Campaign call ended: ${callId}, campaign: ${recipient.campaign_id}, status: ${outcome.callStatus}, successful: ${isSuccessful}`
+    )
+
+    const { data: campaign, error: campaignError } = await supabase
+      .from("call_campaigns")
+      .select(
+        "id, status, completed_calls, successful_calls, failed_calls, pending_calls"
+      )
+      .eq("id", recipient.campaign_id)
+      .single()
+
+    if (campaignError || !campaign) {
+      console.error(
+        `[Inspra Webhook] Campaign not found: ${recipient.campaign_id}`
+      )
+      return
+    }
+
+    const { error: updateError } = await supabase
+      .from("call_recipients")
+      .update({
+        call_status: finalStatus,
+        call_outcome: outcome.callStatus,
+        call_ended_at: new Date().toISOString(),
+        call_duration_seconds: outcome.durationSeconds,
+        updated_at: new Date().toISOString(),
+      })
+      .eq("id", recipient.id)
+
+    if (updateError) {
+      console.error(
+        "[Inspra Webhook] Error updating recipient:",
+        updateError
+      )
+    }
+
+    const newCompletedCalls = (campaign.completed_calls || 0) + 1
+    const newSuccessfulCalls = isSuccessful
+      ? (campaign.successful_calls || 0) + 1
+      : campaign.successful_calls || 0
+    const newFailedCalls = !isSuccessful
+      ? (campaign.failed_calls || 0) + 1
+      : campaign.failed_calls || 0
+
+    await supabase
+      .from("call_campaigns")
+      .update({
+        completed_calls: newCompletedCalls,
+        successful_calls: newSuccessfulCalls,
+        failed_calls: newFailedCalls,
+        updated_at: new Date().toISOString(),
+      })
+      .eq("id", recipient.campaign_id)
+
+    if (campaign.status !== "active") {
+      return
+    }
+
+    const { count: remainingCount } = await supabase
+      .from("call_recipients")
+      .select("*", { count: "exact", head: true })
+      .eq("campaign_id", recipient.campaign_id)
+      .eq("call_status", "pending")
+
+    if (!remainingCount || remainingCount === 0) {
+      const { count: callingCount } = await supabase
+        .from("call_recipients")
+        .select("*", { count: "exact", head: true })
+        .eq("campaign_id", recipient.campaign_id)
+        .eq("call_status", "calling")
+
+      if (!callingCount || callingCount === 0) {
+        console.log(
+          `[Inspra Webhook] Campaign ${recipient.campaign_id} completed`
+        )
+        await supabase
+          .from("call_campaigns")
+          .update({
+            status: "completed",
+            completed_at: new Date().toISOString(),
+            updated_at: new Date().toISOString(),
+          })
+          .eq("id", recipient.campaign_id)
+      }
+    }
+  } catch (error) {
+    console.error(
+      "[Inspra Webhook] Error handling campaign call ended:",
+      error
+    )
+  }
+}
+
+// =============================================================================
+// HELPERS
+// =============================================================================
+
+async function findAgentByInspraId(
+  inspraAgentId: string,
+  workspaceId: string
+) {
+  if (!prisma) return null
+
+  return prisma.aiAgent.findFirst({
+    where: {
+      externalAgentId: inspraAgentId,
+      workspaceId: workspaceId,
+      deletedAt: null,
+    },
+    select: {
+      id: true,
+      name: true,
+      provider: true,
+      config: true,
+    },
+  })
+}
+
+function buildTranscript(
+  transcript?: InspraSayEvent[] | null
+): string | null {
+  if (!Array.isArray(transcript) || transcript.length === 0) return null
+
+  return transcript
+    .map((entry) => {
+      const role = entry.role ? `${entry.role}: ` : ""
+      const text = entry.text || ""
+      return `${role}${text}`.trim()
+    })
+    .filter(Boolean)
+    .join("\n")
+}
+
+function mapInspraStatus(
+  status?: string | null
+):
+  | "initiated"
+  | "ringing"
+  | "in_progress"
+  | "completed"
+  | "failed"
+  | "no_answer"
+  | "busy"
+  | "canceled" {
+  const statusMap: Record<
+    string,
+    | "initiated"
+    | "ringing"
+    | "in_progress"
+    | "completed"
+    | "failed"
+    | "no_answer"
+    | "busy"
+    | "canceled"
+  > = {
+    queued: "initiated",
+    ringing: "ringing",
+    "in-progress": "in_progress",
+    in_progress: "in_progress",
+    ongoing: "in_progress",
+    completed: "completed",
+    ended: "completed",
+    failed: "failed",
+    error: "failed",
+    "no-answer": "no_answer",
+    no_answer: "no_answer",
+    busy: "busy",
+    canceled: "canceled",
+    cancelled: "canceled",
+  }
+
+  return statusMap[status || ""] || "completed"
+}
+
+function mapInspraSentiment(
+  analysis?: InspraCallAnalysis | null
+): string | null {
+  if (!analysis?.customerSentiments) return null
+  const sentiments = analysis.customerSentiments
+  if (sentiments.some((s) => s.toLowerCase().includes("positive")))
+    return "positive"
+  if (sentiments.some((s) => s.toLowerCase().includes("negative")))
+    return "negative"
+  return "neutral"
+}
+
+function isInspraCallSuccessful(callStatus: string): boolean {
+  const successStatuses = ["completed", "ended"]
+  return successStatuses.includes(callStatus)
+}

@@ -29,7 +29,7 @@ export interface CallUsageData {
   workspaceId: string
   partnerId: string
   durationSeconds: number
-  provider: "vapi" | "retell"
+  provider: "vapi" | "retell" | "inspra"
   externalCallId?: string
 }
 
