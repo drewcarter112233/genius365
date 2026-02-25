@@ -49,7 +49,7 @@ export const RETELL_TOOL_REGISTRY: Record<string, BuiltInToolDefinition> = {
     category: "call_control",
     providers: { vapi: false, retell: true },
     isNative: true,
-    description: "Send DTMF tones (keypad digits) during the call.",
+    description: "Navigate IVR phone menus by pressing keypad digits (0-9, *, #). Retell handles the DTMF signaling automatically.",
     icon: "Grid3X3",
   },
 
@@ -114,7 +114,7 @@ export const RETELL_TOOL_REGISTRY: Record<string, BuiltInToolDefinition> = {
   },
 
   // ========================================
-  // GENERAL AVAILABILITY CHECK (Coming Soon)
+  // GENERAL AVAILABILITY CHECK (Google Calendar)
   // ========================================
   check_availability: {
     key: "check_availability",
@@ -123,7 +123,7 @@ export const RETELL_TOOL_REGISTRY: Record<string, BuiltInToolDefinition> = {
     category: "calendar",
     providers: { vapi: true, retell: true },
     isNative: false,
-    description: "Check available time slots for scheduling.",
+    description: "Check available appointment slots for a specific date on Google Calendar.",
     icon: "CalendarCheck",
   },
 }

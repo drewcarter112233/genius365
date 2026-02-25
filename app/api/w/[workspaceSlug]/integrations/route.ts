@@ -117,39 +117,56 @@ export async function POST(request: NextRequest, { params }: RouteContext) {
   try {
     const { workspaceSlug } = await params
     
+    console.log(`[Integration POST] Starting for workspace: ${workspaceSlug}`)
+    
     // Log deprecation warning
     logDeprecationWarning("POST", workspaceSlug)
     
     const ctx = await getWorkspaceContext(workspaceSlug, ["owner", "admin"])
 
     if (!ctx) {
+      console.log(`[Integration POST] No context - unauthorized`)
       return forbidden("Only workspace admins can manage integrations")
     }
+    
+    console.log(`[Integration POST] Context obtained for workspace ID: ${ctx.workspace.id}`)
 
     // Check paywall - block integration creation if credits exhausted
     const paywallError = await checkWorkspacePaywall(ctx.workspace.id, workspaceSlug)
-    if (paywallError) return paywallError
+    if (paywallError) {
+      console.log(`[Integration POST] Paywall error`)
+      return paywallError
+    }
 
     const body = await request.json()
+    console.log(`[Integration POST] Request body:`, { 
+      provider: body.provider, 
+      name: body.name,
+      hasSecretKey: !!body.default_secret_key,
+      secretKeyLength: body.default_secret_key?.length
+    })
+    
     const validation = createWorkspaceIntegrationSchema.safeParse(body)
 
     if (!validation.success) {
+      console.log(`[Integration POST] Validation failed:`, validation.error.issues)
       return apiError(validation.error.issues[0]?.message ?? "Validation failed")
     }
+    
+    console.log(`[Integration POST] Validation passed for provider: ${validation.data.provider}`)
 
     // Check if integration already exists for this provider
-    const { data: existing } = await ctx.adminClient
+    const { data: existing, error: existingError } = await ctx.adminClient
       .from("workspace_integrations")
-      .select("id")
+      .select("id, is_active")
       .eq("workspace_id", ctx.workspace.id)
       .eq("provider", validation.data.provider)
       .single()
 
-    if (existing) {
-      return apiError(
-        `${validation.data.provider} integration already exists. Please update or disconnect it first.`
-      )
-    }
+    console.log(`[Integration POST] Existing check:`, { 
+      existing: existing ? { id: existing.id, is_active: existing.is_active } : null,
+      error: existingError?.message 
+    })
 
     // Construct api_keys object
     const apiKeys = {
@@ -158,40 +175,80 @@ export async function POST(request: NextRequest, { params }: RouteContext) {
       additional_keys: validation.data.additional_keys || [],
     }
 
-    // Create integration
-    const { data: integration, error } = await ctx.adminClient
-      .from("workspace_integrations")
-      .insert({
-        workspace_id: ctx.workspace.id,
-        provider: validation.data.provider,
-        name: validation.data.name,
-        api_keys: apiKeys,
-        config: validation.data.config || {},
-        created_by: ctx.user.id,
-        is_active: true,
-      })
-      .select(
-        "id, workspace_id, provider, name, api_keys, is_active, config, created_at, updated_at"
-      )
-      .single()
+    let integration
+    let error
 
-    if (error) {
-      console.error("Create integration error:", error)
+    if (existing) {
+      console.log(`[Integration POST] Updating existing integration: ${existing.id}`)
+      // If an integration exists (active or inactive), update it and reactivate
+      const result = await ctx.adminClient
+        .from("workspace_integrations")
+        .update({
+          name: validation.data.name,
+          api_keys: apiKeys,
+          config: validation.data.config || {},
+          is_active: true,
+          updated_at: new Date().toISOString(),
+        })
+        .eq("id", existing.id)
+        .select(
+          "id, workspace_id, provider, name, api_keys, is_active, config, created_at, updated_at"
+        )
+        .single()
+      
+      integration = result.data
+      error = result.error
+      console.log(`[Integration POST] Update result:`, { 
+        success: !!integration, 
+        error: error?.message 
+      })
+    } else {
+      console.log(`[Integration POST] Creating new integration`)
+      // Create new integration
+      const result = await ctx.adminClient
+        .from("workspace_integrations")
+        .insert({
+          workspace_id: ctx.workspace.id,
+          provider: validation.data.provider,
+          name: validation.data.name,
+          api_keys: apiKeys,
+          config: validation.data.config || {},
+          created_by: ctx.user.id,
+          is_active: true,
+        })
+        .select(
+          "id, workspace_id, provider, name, api_keys, is_active, config, created_at, updated_at"
+        )
+        .single()
+      
+      integration = result.data
+      error = result.error
+      console.log(`[Integration POST] Insert result:`, { 
+        success: !!integration, 
+        error: error?.message 
+      })
+    }
+
+    if (error || !integration) {
+      console.error("[Integration POST] Database error:", error)
       return apiError("Failed to create integration")
     }
+    
+    console.log(`[Integration POST] Success! Integration ID: ${integration.id}`)
 
     // Audit log
     const { ipAddress, userAgent } = getRequestMetadata(request)
     await createAuditLog({
       userId: ctx.user.id,
       workspaceId: ctx.workspace.id,
-      action: "integration.created",
+      action: existing ? "integration.reactivated" : "integration.created",
       entityType: "workspace_integration",
       entityId: integration.id,
       newValues: {
         provider: validation.data.provider,
         name: validation.data.name,
         additional_keys_count: apiKeys.additional_keys.length,
+        reactivated: !!existing,
       },
       ipAddress,
       userAgent,

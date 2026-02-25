@@ -36,6 +36,16 @@ const INTEGRATION_TOOL_TYPES = [
   'mcp',
 ] as const
 
+// GoHighLevel tool types
+const GHL_TOOL_TYPES = [
+  'goHighLevelContactGet',
+  'goHighLevelContactCreate',
+  'goHighLevelCalendarAvailability',
+  'goHighLevelCalendarEventCreate',
+] as const
+
+type GhlToolType = typeof GHL_TOOL_TYPES[number]
+
 function isIntegrationToolType(type: string): boolean {
   return INTEGRATION_TOOL_TYPES.includes(type as typeof INTEGRATION_TOOL_TYPES[number])
 }
@@ -52,6 +62,31 @@ function isCalendarTool(toolName: string): boolean {
  */
 function isCalcomToolType(toolName: string): boolean {
   return CALCOM_TOOL_NAMES.includes(toolName as typeof CALCOM_TOOL_NAMES[number])
+}
+
+/**
+ * Check if a tool is a GoHighLevel tool
+ */
+function isGhlToolType(type: string): type is GhlToolType {
+  return GHL_TOOL_TYPES.includes(type as GhlToolType)
+}
+
+/**
+ * Get the VAPI function name for a GHL tool type
+ */
+function getGhlFunctionName(type: GhlToolType): string {
+  switch (type) {
+    case 'goHighLevelContactGet':
+      return 'getGHLContact'
+    case 'goHighLevelContactCreate':
+      return 'createGHLContact'
+    case 'goHighLevelCalendarAvailability':
+      return 'checkGHLAvailability'
+    case 'goHighLevelCalendarEventCreate':
+      return 'createGHLEvent'
+    default:
+      return type
+  }
 }
 
 /**
@@ -203,6 +238,23 @@ export function mapFunctionToolToVapi(
       description: tool.description,
       credentialId: tool.credential_id,
     } as VapiTool
+  }
+
+  // Handle GoHighLevel tools - map as function tools with webhook server
+  if (isGhlToolType(toolType)) {
+    const ghlFunctionName = getGhlFunctionName(toolType)
+    console.log(`[VapiMapper] Mapping GHL tool: ${toolType} -> ${ghlFunctionName}`)
+    
+    return createFunctionTool({
+      name: ghlFunctionName,
+      description: tool.description,
+      parameters: tool.parameters as ToolParameterSchema,
+      server: tool.server_url || defaultServerUrl
+        ? { url: tool.server_url || defaultServerUrl! }
+        : undefined,
+      async: tool.async,
+      executionMessage: tool.speak_during_execution ? tool.execution_message : undefined,
+    })
   }
 
   // Handle custom function tools

@@ -32,6 +32,7 @@ import {
   Sparkles,
   Link,
   Key,
+  Grid3X3,
 } from "lucide-react"
 import { cn } from "@/lib/utils"
 import type { FunctionTool, FunctionToolParameters, FunctionToolType, FunctionToolParameterProperty } from "@/types/database.types"
@@ -43,6 +44,7 @@ import { RETELL_TOOL_REGISTRY } from "@/lib/integrations/function_tools/retell/r
 import { SUGGESTED_PARAMETERS, getParameterCategories, type SuggestedParameter } from "@/lib/tools/registry"
 import { CalendarToolConfigDialog, isCalendarToolType, type CalendarToolSettings, type CalendarToolType, CALENDAR_TOOL_TYPES } from "./calendar-tool-config"
 import { CalcomToolConfigDialog } from "./calcom-tool-config-dialog"
+import { GhlToolConfigDialog } from "./ghl-tool-config-dialog"
 import { useWorkspaceSettings } from "@/lib/hooks/use-workspace-settings"
 
 // ============================================================================
@@ -51,17 +53,23 @@ import { useWorkspaceSettings } from "@/lib/hooks/use-workspace-settings"
 
 // VAPI available tools (excluding "function" - custom functions have their own button)
 // Removed: transferCall, handoff, code, bash, computer, textEditor, googleSheetsRowAppend, mcp
-// GoHighLevel tools are coming soon (will be implemented as custom function tools)
 const VAPI_AVAILABLE_TOOLS = [
   "endCall",
+  "dtmf",
   "apiRequest",
   // Google Calendar tools (via webhook)
   "book_appointment",
   "cancel_appointment",
   "reschedule_appointment",
+  "check_availability",
   // Cal.com tools (via webhook)
   "calcom_check_availability",
   "calcom_book_appointment",
+  // GoHighLevel tools (via webhook)
+  "goHighLevelContactGet",
+  "goHighLevelContactCreate",
+  "goHighLevelCalendarAvailability",
+  "goHighLevelCalendarEventCreate",
 ]
 
 // Retell available tools
@@ -70,10 +78,12 @@ const VAPI_AVAILABLE_TOOLS = [
 // Removed: transfer_call
 const RETELL_AVAILABLE_TOOLS = [
   "end_call",
+  "press_digit",
   // Custom calendar tools (via MCP - Google Calendar)
   "book_appointment",
   "cancel_appointment",
   "reschedule_appointment",
+  "check_availability",
   // Cal.com native tools (Retell native integration)
   "check_availability_cal",
   "book_appointment_cal",
@@ -91,6 +101,7 @@ const ICON_MAP: Record<string, React.ComponentType<{ className?: string }>> = {
   Calendar,
   CalendarCheck,
   Wrench,
+  Grid3X3,
 }
 
 function getToolIcon(iconName: string): React.ComponentType<{ className?: string }> {
@@ -1100,6 +1111,10 @@ export function FunctionToolEditor({
   const [showCalcomConfigDialog, setShowCalcomConfigDialog] = useState(false)
   const [editingCalcomTool, setEditingCalcomTool] = useState<FunctionTool | null>(null)
   
+  // GHL tool config dialog state
+  const [showGhlConfigDialog, setShowGhlConfigDialog] = useState(false)
+  const [editingGhlTool, setEditingGhlTool] = useState<FunctionTool | null>(null)
+  
   const [localCalendarSettings, setLocalCalendarSettings] = useState<CalendarToolSettings>(
     calendarSettings || {
       slot_duration_minutes: 30,
@@ -1206,6 +1221,14 @@ export function FunctionToolEditor({
     "calcom_check_availability",
     "calcom_book_appointment",
   ]
+  
+  // GoHighLevel tool keys
+  const GHL_TOOL_KEYS = [
+    "goHighLevelContactGet",
+    "goHighLevelContactCreate",
+    "goHighLevelCalendarAvailability",
+    "goHighLevelCalendarEventCreate",
+  ]
 
   // Toggle a built-in tool
   const toggleBuiltInTool = (def: BuiltInToolDefinition) => {
@@ -1227,6 +1250,14 @@ export function FunctionToolEditor({
         const newTool = createToolFromDefinition(def)
         setEditingCalcomTool(newTool)
         setShowCalcomConfigDialog(true)
+        return
+      }
+      
+      // Check if it's a GHL tool
+      if (GHL_TOOL_KEYS.includes(def.key)) {
+        const newTool = createToolFromDefinition(def)
+        setEditingGhlTool(newTool)
+        setShowGhlConfigDialog(true)
         return
       }
       
@@ -1291,6 +1322,29 @@ export function FunctionToolEditor({
   const handleEditCalcomTool = (tool: FunctionTool) => {
     setEditingCalcomTool(tool)
     setShowCalcomConfigDialog(true)
+  }
+  
+  // Handle save GHL tool
+  const handleSaveGhlTool = (tool: FunctionTool) => {
+    const existingIndex = tools.findIndex((t) => t.id === tool.id)
+    if (existingIndex >= 0) {
+      const updated = [...tools]
+      updated[existingIndex] = tool
+      onChange(updated)
+    } else {
+      onChange([...tools, tool])
+    }
+  }
+  
+  // Handle edit GHL tool
+  const handleEditGhlTool = (tool: FunctionTool) => {
+    setEditingGhlTool(tool)
+    setShowGhlConfigDialog(true)
+  }
+  
+  // Check if tool is a GHL tool
+  const isGhlToolType = (toolType: string) => {
+    return GHL_TOOL_KEYS.includes(toolType)
   }
 
   // Check if a tool is a custom function
@@ -1383,6 +1437,8 @@ export function FunctionToolEditor({
                     handleEditCalendarTool(tool)
                   } else if (CALCOM_TOOL_KEYS.includes(tool.tool_type || "")) {
                     handleEditCalcomTool(tool)
+                  } else if (isGhlToolType(tool.tool_type || "")) {
+                    handleEditGhlTool(tool)
                   } else {
                     handleEditTool(tool)
                   }
@@ -1513,6 +1569,15 @@ export function FunctionToolEditor({
         onOpenChange={setShowCalcomConfigDialog}
         tool={editingCalcomTool}
         onSave={handleSaveCalcomTool}
+        workspaceSlug={workspaceSlug || ""}
+      />
+      
+      {/* GHL Tool Config Dialog */}
+      <GhlToolConfigDialog
+        open={showGhlConfigDialog}
+        onOpenChange={setShowGhlConfigDialog}
+        tool={editingGhlTool}
+        onSave={handleSaveGhlTool}
         workspaceSlug={workspaceSlug || ""}
       />
     </div>
