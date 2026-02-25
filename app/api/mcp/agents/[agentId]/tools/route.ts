@@ -13,6 +13,13 @@ import { createClient as createSupabaseClient } from "@supabase/supabase-js"
 import { logger } from "@/lib/logger"
 import type { FunctionTool } from "@/types/database.types"
 import { getToolExecutionWebhookUrl } from "@/lib/integrations/mcp/client"
+import {
+  isCalendarTool,
+  getBookAppointmentTool,
+  getCancelAppointmentTool,
+  getRescheduleAppointmentTool,
+  getCheckAvailabilityTool,
+} from "@/lib/integrations/calendar/vapi-tools"
 
 // Use admin client to bypass RLS - this endpoint is called by MCP server, not users
 function getSupabaseAdmin() {
@@ -27,6 +34,29 @@ function getSupabaseAdmin() {
 }
 
 const log = logger.child({ module: "MCPToolsFetch" })
+
+// ============================================================================
+// HELPERS
+// ============================================================================
+
+/**
+ * Get dynamic description for calendar tools
+ * Injects today's date so AI uses correct year for appointments
+ */
+function getDynamicCalendarDescription(toolName: string): string | undefined {
+  switch (toolName) {
+    case "book_appointment":
+      return getBookAppointmentTool().description
+    case "cancel_appointment":
+      return getCancelAppointmentTool().description
+    case "reschedule_appointment":
+      return getRescheduleAppointmentTool().description
+    case "check_availability":
+      return getCheckAvailabilityTool().description
+    default:
+      return undefined
+  }
+}
 
 // ============================================================================
 // TYPES
@@ -114,17 +144,29 @@ export async function GET(
         (t.tool_type === "function" || t.tool_type === "custom_function")
     )
 
-    // Convert to MCP format
+    // Convert to MCP format with dynamic descriptions for calendar tools
     const webhookUrl = getToolExecutionWebhookUrl()
-    const mcpTools = customTools.map((tool: FunctionTool) => ({
-      id: tool.id,
-      name: tool.name,
-      description: tool.description,
-      parameters: tool.parameters || { type: "object", properties: {} },
-      webhook_url: webhookUrl,
-      timeout_ms: 30000, // Default timeout
-      enabled: tool.enabled ?? true,
-    }))
+    const mcpTools = customTools.map((tool: FunctionTool) => {
+      // Use dynamic description for calendar tools to inject today's date
+      let description = tool.description
+      if (isCalendarTool(tool.name)) {
+        const dynamicDesc = getDynamicCalendarDescription(tool.name)
+        if (dynamicDesc) {
+          description = dynamicDesc
+          log.info(`Using dynamic description for calendar tool: ${tool.name}`)
+        }
+      }
+
+      return {
+        id: tool.id,
+        name: tool.name,
+        description,
+        parameters: tool.parameters || { type: "object", properties: {} },
+        webhook_url: webhookUrl,
+        timeout_ms: 30000,
+        enabled: tool.enabled ?? true,
+      }
+    })
 
     log.info(`Found ${mcpTools.length} tools for agent ${agentId}`)
 

@@ -61,6 +61,7 @@ const VAPI_AVAILABLE_TOOLS = [
   "book_appointment",
   "cancel_appointment",
   "reschedule_appointment",
+  "check_availability",
   // Cal.com tools (via webhook)
   "calcom_check_availability",
   "calcom_book_appointment",
@@ -82,6 +83,7 @@ const RETELL_AVAILABLE_TOOLS = [
   "book_appointment",
   "cancel_appointment",
   "reschedule_appointment",
+  "check_availability",
   // Cal.com native tools (Retell native integration)
   "check_availability_cal",
   "book_appointment_cal",
