@@ -5,8 +5,9 @@ import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/com
 import { Button } from "@/components/ui/button"
 import { Badge } from "@/components/ui/badge"
 import { Separator } from "@/components/ui/separator"
-import { Plug, Calendar, Plus, Settings as SettingsIcon, ExternalLink } from "lucide-react"
+import { Plug, Calendar, Plus, Settings as SettingsIcon, ExternalLink, Building2 } from "lucide-react"
 import { ConnectCalcomDialog } from "@/components/workspace/integrations/connect-calcom-dialog"
+import { ConnectGhlDialog } from "@/components/workspace/integrations/connect-ghl-dialog"
 import { useWorkspaceIntegrations } from "@/lib/hooks/use-workspace-integrations"
 
 // ============================================================================
@@ -31,6 +32,14 @@ const AVAILABLE_INTEGRATIONS: Integration[] = [
     icon: <Calendar className="h-6 w-6" />,
     category: "calendar",
     docsUrl: "https://cal.com/docs/api-reference",
+  },
+  {
+    id: "ghl",
+    name: "GoHighLevel",
+    description: "Connect to GoHighLevel CRM for contact management and calendar booking",
+    icon: <Building2 className="h-6 w-6" />,
+    category: "crm",
+    docsUrl: "https://highlevel.stoplight.io/docs/integrations",
   },
 ]
 
@@ -148,6 +157,19 @@ export default function IntegrationsPage() {
 
       {/* Integrations Grid */}
       <div className="space-y-6">
+        {/* CRM Category */}
+        <div>
+          <h2 className="text-xl font-semibold mb-4 flex items-center gap-2">
+            <Building2 className="h-5 w-5" />
+            CRM & Contact Management
+          </h2>
+          <div className="grid gap-4 md:grid-cols-2">
+            {AVAILABLE_INTEGRATIONS.filter((i) => i.category === "crm").map(
+              renderIntegrationCard
+            )}
+          </div>
+        </div>
+
         {/* Calendar Category */}
         <div>
           <h2 className="text-xl font-semibold mb-4 flex items-center gap-2">
@@ -165,6 +187,13 @@ export default function IntegrationsPage() {
       {/* Integration Dialogs */}
       {selectedIntegration?.id === "calcom" && (
         <ConnectCalcomDialog
+          open={dialogOpen}
+          onOpenChange={handleCloseDialog}
+          isManageMode={isManageMode}
+        />
+      )}
+      {selectedIntegration?.id === "ghl" && (
+        <ConnectGhlDialog
           open={dialogOpen}
           onOpenChange={handleCloseDialog}
           isManageMode={isManageMode}

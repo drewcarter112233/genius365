@@ -39,7 +39,7 @@ export const VAPI_TOOL_REGISTRY: Record<string, BuiltInToolDefinition> = {
     category: 'call_control',
     providers: { vapi: true, retell: false },
     isNative: true,
-    description: 'Send dial-tone multi-frequency signals (keypad tones).',
+    description: 'Navigate IVR phone menus by sending keypad tones (0-9, *, #). Useful for automated menu navigation and entering account numbers.',
     icon: 'Grid3X3',
   },
 
@@ -143,18 +143,37 @@ export const VAPI_TOOL_REGISTRY: Record<string, BuiltInToolDefinition> = {
   },
 
   // ========================================
-  // GOHIGHLEVEL (Coming Soon)
-  // Will be implemented as custom function tools
+  // GOHIGHLEVEL
+  // Custom function tools for GHL CRM and calendar
   // ========================================
+  goHighLevelContactGet: {
+    key: 'goHighLevelContactGet',
+    displayName: 'GHL - Get Contact',
+    type: 'goHighLevelContactGet',
+    category: 'ghl',
+    providers: { vapi: true, retell: false },
+    isNative: false,
+    description: 'Search for a contact in GoHighLevel CRM by email or phone number.',
+    icon: 'UserSearch',
+  },
+  goHighLevelContactCreate: {
+    key: 'goHighLevelContactCreate',
+    displayName: 'GHL - Create Contact',
+    type: 'goHighLevelContactCreate',
+    category: 'ghl',
+    providers: { vapi: true, retell: false },
+    isNative: false,
+    description: 'Create a new contact in GoHighLevel CRM with name, email, and phone.',
+    icon: 'UserPlus',
+  },
   goHighLevelCalendarAvailability: {
     key: 'goHighLevelCalendarAvailability',
-    displayName: 'GHL - Calendar Availability',
+    displayName: 'GHL - Check Availability',
     type: 'goHighLevelCalendarAvailability',
     category: 'ghl',
     providers: { vapi: true, retell: false },
     isNative: false,
-    comingSoon: true,
-    description: 'Check availability in GoHighLevel calendar.',
+    description: 'Check available time slots on a GoHighLevel calendar for booking.',
     icon: 'CalendarCheck',
   },
   goHighLevelCalendarEventCreate: {
@@ -164,31 +183,8 @@ export const VAPI_TOOL_REGISTRY: Record<string, BuiltInToolDefinition> = {
     category: 'ghl',
     providers: { vapi: true, retell: false },
     isNative: false,
-    comingSoon: true,
-    description: 'Create appointments in GoHighLevel.',
+    description: 'Book an appointment on a GoHighLevel calendar for a contact.',
     icon: 'CalendarPlus',
-  },
-  goHighLevelContactCreate: {
-    key: 'goHighLevelContactCreate',
-    displayName: 'GHL - Create Contact',
-    type: 'goHighLevelContactCreate',
-    category: 'ghl',
-    providers: { vapi: true, retell: false },
-    isNative: false,
-    comingSoon: true,
-    description: 'Create contacts in GoHighLevel CRM.',
-    icon: 'UserPlus',
-  },
-  goHighLevelContactGet: {
-    key: 'goHighLevelContactGet',
-    displayName: 'GHL - Get Contact',
-    type: 'goHighLevelContactGet',
-    category: 'ghl',
-    providers: { vapi: true, retell: false },
-    isNative: false,
-    comingSoon: true,
-    description: 'Lookup contacts in GoHighLevel CRM.',
-    icon: 'UserSearch',
   },
 }
 

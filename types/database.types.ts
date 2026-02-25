@@ -1869,6 +1869,15 @@ export interface FunctionTool {
     options?: string[]  // For select fields
   }>
 
+  // ============================================================================
+  // GOHIGHLEVEL TOOL PROPERTIES
+  // ============================================================================
+  
+  /** GoHighLevel Location ID (required for contact operations) */
+  ghl_location_id?: string
+  /** GoHighLevel Calendar ID (required for calendar tools) */
+  ghl_calendar_id?: string
+
   /** Digits to press (for press_digit / press_digits). */
   digits?: string
 
@@ -2694,6 +2703,7 @@ export const createWorkspaceIntegrationSchema = z.object({
     "slack",
     "algolia",
     "calcom",
+    "ghl",
   ] as const),
   name: z.string().min(1, "Connection name is required").max(255),
   default_secret_key: z.string().min(1, "Default secret API key is required"),

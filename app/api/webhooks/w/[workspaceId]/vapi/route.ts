@@ -28,8 +28,35 @@ import { createClient } from "@supabase/supabase-js"
 import { handleCalendarToolCall, isCalendarConfigured } from "@/lib/integrations/calendar"
 import { isCalendarTool } from "@/lib/integrations/calendar/vapi-tools"
 import { isCalcomTool, handleCalcomToolCall } from "@/lib/integrations/calcom"
+import {
+  getContact,
+  createContact,
+  checkAvailability,
+  createEvent,
+  formatContactResponse,
+  formatAvailabilityResponse,
+  formatEventResponse,
+  type GhlContact,
+} from "@/lib/integrations/ghl"
 
 export const dynamic = "force-dynamic"
+
+// =============================================================================
+// GHL TOOL DETECTION
+// =============================================================================
+
+const GHL_TOOL_NAMES = [
+  'getGHLContact',
+  'createGHLContact',
+  'checkGHLAvailability',
+  'createGHLEvent',
+] as const
+
+type GhlToolName = typeof GHL_TOOL_NAMES[number]
+
+function isGhlTool(toolName: string): toolName is GhlToolName {
+  return GHL_TOOL_NAMES.includes(toolName as GhlToolName)
+}
 
 // =============================================================================
 // DATABASE CLIENT
@@ -1106,6 +1133,37 @@ async function handleFunctionCall(
             result: error instanceof Error ? error.message : "An error occurred while processing your request",
           })
         }
+      }
+      // Handle GoHighLevel tools
+      else if (toolName && isGhlTool(toolName)) {
+        console.log(`[VAPI Webhook] Executing GHL tool: ${toolName} for workspace ${workspaceId}`)
+
+        try {
+          const ghlResult = await handleGhlToolCall(
+            toolName,
+            parsedArgs,
+            {
+              workspaceId,
+              agentId: agent.id,
+              callId: call.id,
+            }
+          )
+
+          console.log(`[VAPI Webhook] GHL tool result:`, ghlResult)
+
+          results.push({
+            toolCallId,
+            result: ghlResult.success
+              ? JSON.stringify(ghlResult.data)
+              : ghlResult.error || "Operation failed",
+          })
+        } catch (error) {
+          console.error(`[VAPI Webhook] GHL tool error:`, error)
+          results.push({
+            toolCallId,
+            result: error instanceof Error ? error.message : "An error occurred while processing your request",
+          })
+        }
       } else {
         // Non-calendar tool - forward to user's webhook if configured
         const config = agent.config as any
@@ -1267,7 +1325,40 @@ async function handleDirectFunctionCall(
     }
   }
 
-  // Forward non-calendar/non-calcom tools to user's webhook
+  // Check if this is a GoHighLevel tool
+  if (toolName && isGhlTool(toolName)) {
+    console.log(`[VAPI Webhook] Processing GHL tool: ${toolName} for workspace ${workspaceId}`)
+
+    try {
+      const result = await handleGhlToolCall(
+        toolName,
+        toolCall?.arguments || {},
+        {
+          workspaceId,
+          agentId: agent.id,
+          callId: callId,
+        }
+      )
+
+      // Return in VAPI's expected format
+      return {
+        results: [{
+          toolCallId: (payload as any).toolCall?.id || toolName,
+          result: result.success ? JSON.stringify(result.data) : result.error,
+        }]
+      }
+    } catch (error) {
+      console.error(`[VAPI Webhook] GHL tool error:`, error)
+      return {
+        results: [{
+          toolCallId: (payload as any).toolCall?.id || toolName,
+          result: error instanceof Error ? error.message : "GHL operation failed",
+        }]
+      }
+    }
+  }
+
+  // Forward non-calendar/non-calcom/non-ghl tools to user's webhook
   const config = agent.config as any
   const webhookUrl = config?.tools_server_url
 
@@ -1298,6 +1389,230 @@ async function handleDirectFunctionCall(
       success: false,
       error: error instanceof Error ? error.message : "Unknown error",
     }
+  }
+}
+
+// =============================================================================
+// GHL TOOL HANDLER
+// =============================================================================
+
+interface GhlToolResult {
+  success: boolean
+  data?: Record<string, unknown>
+  error?: string
+}
+
+interface GhlToolContext {
+  workspaceId: string
+  agentId: string
+  callId?: string
+}
+
+/**
+ * Handle GoHighLevel tool calls
+ * Fetches GHL API key from workspace integration and executes the appropriate tool
+ */
+async function handleGhlToolCall(
+  toolName: GhlToolName,
+  args: Record<string, unknown>,
+  context: GhlToolContext
+): Promise<GhlToolResult> {
+  const { workspaceId, agentId } = context
+  const supabase = getSupabaseAdmin()
+
+  // Fetch GHL API key from workspace integration
+  const { data: integration, error: integrationError } = await supabase
+    .from("workspace_integrations")
+    .select("default_secret_key")
+    .eq("workspace_id", workspaceId)
+    .eq("provider", "ghl")
+    .eq("is_active", true)
+    .single()
+
+  if (integrationError || !integration?.default_secret_key) {
+    console.error(`[VAPI Webhook] GHL integration not found for workspace ${workspaceId}`)
+    return {
+      success: false,
+      error: "GoHighLevel integration not configured. Please add your GHL API key in Integrations.",
+    }
+  }
+
+  const apiKey = integration.default_secret_key
+
+  // Get agent config for GHL tool settings
+  const { data: agent, error: agentError } = await supabase
+    .from("ai_agents")
+    .select("config")
+    .eq("id", agentId)
+    .single()
+
+  if (agentError || !agent) {
+    console.error(`[VAPI Webhook] Agent not found: ${agentId}`)
+    return {
+      success: false,
+      error: "Agent configuration not found.",
+    }
+  }
+
+  const agentConfig = agent.config as Record<string, unknown> | null
+  const tools = (agentConfig?.tools || []) as FunctionTool[]
+
+  // Find the tool configuration to get location_id, calendar_id, etc.
+  // The tool name in the agent config uses internal format (goHighLevelContactGet)
+  // but the toolName from VAPI uses the mapped format (getGHLContact)
+  const internalToolName = mapGhlToolNameToInternal(toolName)
+  const toolConfig = tools.find(
+    (t: FunctionTool) => t.tool_type === internalToolName || t.name === toolName
+  )
+
+  console.log(`[VAPI Webhook] GHL tool: ${toolName}, internal: ${internalToolName}`)
+  console.log(`[VAPI Webhook] Tool config found: ${!!toolConfig}`)
+  console.log(`[VAPI Webhook] Args:`, args)
+
+  try {
+    switch (toolName) {
+      case "getGHLContact": {
+        const locationId = toolConfig?.ghl_location_id || (args.locationId as string)
+        if (!locationId) {
+          return { success: false, error: "Location ID is required for contact lookup." }
+        }
+
+        const result = await getContact(apiKey, locationId, {
+          email: args.email as string | undefined,
+          phone: args.phone as string | undefined,
+        })
+
+        if (!result.success) {
+          return { success: false, error: result.error || "Failed to search contacts" }
+        }
+
+        const contacts = result.data?.contacts || []
+        const contact: GhlContact | null = contacts.length > 0 ? contacts[0]! : null
+        return {
+          success: true,
+          data: formatContactResponse(contact),
+        }
+      }
+
+      case "createGHLContact": {
+        const locationId = toolConfig?.ghl_location_id || (args.locationId as string)
+        if (!locationId) {
+          return { success: false, error: "Location ID is required for contact creation." }
+        }
+
+        if (!args.firstName) {
+          return { success: false, error: "First name is required to create a contact." }
+        }
+
+        const result = await createContact(apiKey, locationId, {
+          firstName: args.firstName as string,
+          lastName: args.lastName as string | undefined,
+          email: args.email as string | undefined,
+          phone: args.phone as string | undefined,
+        })
+
+        if (!result.success) {
+          return { success: false, error: result.error || "Failed to create contact" }
+        }
+
+        return {
+          success: true,
+          data: {
+            success: true,
+            contactId: result.data?.contact?.id,
+            message: "Contact created successfully",
+            contact: result.data?.contact,
+          },
+        }
+      }
+
+      case "checkGHLAvailability": {
+        const calendarId = toolConfig?.ghl_calendar_id || (args.calendarId as string)
+        if (!calendarId) {
+          return { success: false, error: "Calendar ID is required for availability check." }
+        }
+
+        const timezone = toolConfig?.timezone || (args.timezone as string) || "UTC"
+        const startDate = args.startDate as number
+        const endDate = args.endDate as number
+
+        if (!startDate || !endDate) {
+          return { success: false, error: "Start date and end date are required." }
+        }
+
+        const result = await checkAvailability(apiKey, calendarId, {
+          startDate,
+          endDate,
+          timezone,
+        })
+
+        if (!result.success) {
+          return { success: false, error: result.error || "Failed to check availability" }
+        }
+
+        return {
+          success: true,
+          data: formatAvailabilityResponse(result.data?.slots || []),
+        }
+      }
+
+      case "createGHLEvent": {
+        const calendarId = toolConfig?.ghl_calendar_id || (args.calendarId as string)
+        if (!calendarId) {
+          return { success: false, error: "Calendar ID is required for event creation." }
+        }
+
+        if (!args.contactId || !args.title || !args.startTime || !args.endTime) {
+          return {
+            success: false,
+            error: "Contact ID, title, start time, and end time are all required.",
+          }
+        }
+
+        const result = await createEvent(apiKey, calendarId, {
+          contactId: args.contactId as string,
+          title: args.title as string,
+          startTime: args.startTime as string,
+          endTime: args.endTime as string,
+        })
+
+        if (!result.success) {
+          return { success: false, error: result.error || "Failed to create event" }
+        }
+
+        return {
+          success: true,
+          data: formatEventResponse(result.data!),
+        }
+      }
+
+      default:
+        return { success: false, error: `Unknown GHL tool: ${toolName}` }
+    }
+  } catch (error) {
+    console.error(`[VAPI Webhook] GHL tool error:`, error)
+    return {
+      success: false,
+      error: error instanceof Error ? error.message : "An unexpected error occurred",
+    }
+  }
+}
+
+/**
+ * Map VAPI function name back to internal tool type
+ */
+function mapGhlToolNameToInternal(toolName: GhlToolName): string {
+  switch (toolName) {
+    case "getGHLContact":
+      return "goHighLevelContactGet"
+    case "createGHLContact":
+      return "goHighLevelContactCreate"
+    case "checkGHLAvailability":
+      return "goHighLevelCalendarAvailability"
+    case "createGHLEvent":
+      return "goHighLevelCalendarEventCreate"
+    default:
+      return toolName
   }
 }
 

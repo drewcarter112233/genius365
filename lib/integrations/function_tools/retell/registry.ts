@@ -49,7 +49,7 @@ export const RETELL_TOOL_REGISTRY: Record<string, BuiltInToolDefinition> = {
     category: "call_control",
     providers: { vapi: false, retell: true },
     isNative: true,
-    description: "Send DTMF tones (keypad digits) during the call.",
+    description: "Navigate IVR phone menus by pressing keypad digits (0-9, *, #). Retell handles the DTMF signaling automatically.",
     icon: "Grid3X3",
   },
 
