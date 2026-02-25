@@ -354,6 +354,8 @@ export interface BuiltInToolDefinition {
   providers: ToolProviderSupport
   /** Whether this is a provider-native tool (no webhook needed) */
   isNative: boolean
+  /** Whether this tool is coming soon (not yet available) */
+  comingSoon?: boolean
   /** Description */
   description: string
   /** Icon name (for UI) */

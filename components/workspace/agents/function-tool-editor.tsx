@@ -51,6 +51,7 @@ import { useWorkspaceSettings } from "@/lib/hooks/use-workspace-settings"
 
 // VAPI available tools (excluding "function" - custom functions have their own button)
 // Removed: transferCall, handoff, code, bash, computer, textEditor, googleSheetsRowAppend, mcp
+// GoHighLevel tools are coming soon (will be implemented as custom function tools)
 const VAPI_AVAILABLE_TOOLS = [
   "endCall",
   "apiRequest",

@@ -41,6 +41,8 @@ import {
   Bell,
   Plus,
   Link2,
+  RefreshCw,
+  X,
 } from "lucide-react"
 import { RadioGroup, RadioGroupItem } from "@/components/ui/radio-group"
 import { toast } from "sonner"
@@ -193,6 +195,7 @@ export function CalendarConfig({ workspaceSlug, agentId }: CalendarConfigProps) 
   const [isCreatingCalendar, setIsCreatingCalendar] = useState(false)
   const [calendarSource, setCalendarSource] = useState<'new' | 'existing'>('new')
   const [selectedExistingCalendarId, setSelectedExistingCalendarId] = useState<string | null>(null)
+  const [isChangingCalendar, setIsChangingCalendar] = useState(false)
 
   // Get workspace timezone for default calendar settings
   const { data: workspace, isLoading: isLoadingWorkspace } = useWorkspaceSettings()
@@ -351,6 +354,100 @@ export function CalendarConfig({ workspaceSlug, agentId }: CalendarConfigProps) 
     },
   })
 
+  // Handle calendar change - delete existing and create new
+  const handleChangeCalendar = async () => {
+    const timezone = form.getValues("timezone")
+    const preferredDays = form.getValues("preferred_days")
+    const preferredHoursStart = form.getValues("preferred_hours_start")
+    const preferredHoursEnd = form.getValues("preferred_hours_end")
+    const slotDuration = form.getValues("slot_duration_minutes")
+    const bufferBetweenSlots = form.getValues("buffer_between_slots_minutes")
+    const minNoticeHours = form.getValues("min_notice_hours")
+    const maxAdvanceDays = form.getValues("max_advance_days")
+    const enableOwnerEmail = form.getValues("enable_owner_email")
+    const ownerEmail = form.getValues("owner_email")
+
+    if (!timezone) {
+      toast.error("Please select a timezone first")
+      return
+    }
+
+    // Validate email if notifications are enabled
+    if (enableOwnerEmail && (!ownerEmail || ownerEmail === "")) {
+      toast.error("Please enter your email address to enable notifications")
+      return
+    }
+
+    // If using existing calendar, validate selection
+    if (calendarSource === 'existing' && !selectedExistingCalendarId) {
+      toast.error("Please select an existing calendar")
+      return
+    }
+
+    setIsCreatingCalendar(true)
+    try {
+      // Step 1: Delete existing calendar config
+      const deleteRes = await fetch(`/api/w/${workspaceSlug}/agents/${agentId}/calendar`, {
+        method: "DELETE",
+      })
+      if (!deleteRes.ok) {
+        throw new Error("Failed to remove existing calendar configuration")
+      }
+
+      // Step 2: Create new calendar config
+      const selectedCalendar = calendarSource === 'existing' 
+        ? availableCalendars.find(cal => cal.calendar_id === selectedExistingCalendarId)
+        : null
+
+      const setupRes = await fetch(`/api/w/${workspaceSlug}/agents/${agentId}/calendar/setup`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          timezone,
+          slot_duration_minutes: slotDuration,
+          buffer_between_slots_minutes: bufferBetweenSlots,
+          preferred_days: preferredDays,
+          preferred_hours_start: preferredHoursStart,
+          preferred_hours_end: preferredHoursEnd,
+          min_notice_hours: minNoticeHours,
+          max_advance_days: maxAdvanceDays,
+          enable_owner_email: enableOwnerEmail,
+          owner_email: enableOwnerEmail ? ownerEmail : null,
+          // Existing calendar options
+          use_existing_calendar: calendarSource === 'existing',
+          existing_calendar_id: selectedCalendar?.calendar_id,
+          existing_calendar_name: selectedCalendar?.calendar_name,
+        }),
+      })
+
+      if (!setupRes.ok) {
+        const error = await setupRes.json()
+        throw new Error(error.error || "Failed to setup new calendar")
+      }
+
+      const result = await setupRes.json()
+      if (calendarSource === 'existing') {
+        toast.success(`Calendar switched successfully!`)
+      } else if (result.wasReused) {
+        toast.info(`You can have maximum of 1 separate calendar per agent. Although you can switch to already existing calendars.`)
+      } else {
+        toast.success(`New calendar "${result.data?.calendar_name}" created successfully!`)
+      }
+      
+      // Reset state and refresh data
+      setIsChangingCalendar(false)
+      setCalendarSource('new')
+      setSelectedExistingCalendarId(null)
+      queryClient.invalidateQueries({ queryKey: ["agent-calendar-config", agentId] })
+      queryClient.invalidateQueries({ queryKey: ["workspace-calendars", workspaceSlug] })
+      queryClient.invalidateQueries({ queryKey: ["google-credential-calendars"] })
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : "Failed to change calendar")
+    } finally {
+      setIsCreatingCalendar(false)
+    }
+  }
+
   // Load existing calendar config when one is selected
   useEffect(() => {
     if (selectedExistingCalendarId && calendarSource === 'existing') {
@@ -434,10 +531,13 @@ export function CalendarConfig({ workspaceSlug, agentId }: CalendarConfigProps) 
       }
 
       const result = await res.json()
-      const message = calendarSource === 'existing' 
-        ? `Calendar linked successfully!`
-        : `Calendar "${result.data?.calendar_name}" created successfully!`
-      toast.success(message)
+      if (calendarSource === 'existing') {
+        toast.success(`Calendar linked successfully!`)
+      } else if (result.wasReused) {
+        toast.info(`You can have maximum of 1 separate calendar per agent. Although you can switch to already existing calendars.`)
+      } else {
+        toast.success(`New calendar "${result.data?.calendar_name}" created successfully!`)
+      }
       
       // Refresh the config and calendars list
       queryClient.invalidateQueries({ queryKey: ["agent-calendar-config", agentId] })
@@ -537,8 +637,8 @@ export function CalendarConfig({ workspaceSlug, agentId }: CalendarConfigProps) 
       </CardHeader>
 
       <CardContent>
-        {/* Current Calendar Info - show when config exists */}
-        {existingConfig && (
+        {/* Current Calendar Info - show when config exists and NOT changing */}
+        {existingConfig && !isChangingCalendar && (
           <div className="mb-6 p-4 rounded-lg bg-muted/50 border">
             <div className="flex items-center justify-between">
               <div>
@@ -550,14 +650,189 @@ export function CalendarConfig({ workspaceSlug, agentId }: CalendarConfigProps) 
                   {existingConfig.calendar_name || 'Unnamed Calendar'}
                 </p>
               </div>
-              <div className="text-right text-sm text-muted-foreground">
-                <div>Timezone: <span className="font-medium text-foreground">{existingConfig.timezone}</span></div>
-                <div>Slot: <span className="font-medium text-foreground">{existingConfig.slot_duration_minutes} min</span></div>
+              <div className="flex items-center gap-4">
+                <div className="text-right text-sm text-muted-foreground">
+                  <div>Timezone: <span className="font-medium text-foreground">{existingConfig.timezone}</span></div>
+                  <div>Slot: <span className="font-medium text-foreground">{existingConfig.slot_duration_minutes} min</span></div>
+                </div>
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  onClick={() => {
+                    setIsChangingCalendar(true)
+                    setCalendarSource('new')
+                    setSelectedExistingCalendarId(null)
+                  }}
+                >
+                  <RefreshCw className="h-4 w-4 mr-2" />
+                  Change
+                </Button>
               </div>
             </div>
             <p className="text-xs text-muted-foreground mt-3">
-              Modify the settings below to update your calendar configuration.
+              Modify the settings below to update your calendar configuration, or click &quot;Change&quot; to switch to a different calendar.
             </p>
+          </div>
+        )}
+
+        {/* Calendar Change UI - show when changing calendar */}
+        {existingConfig && isChangingCalendar && credentials.length > 0 && (
+          <div className="mb-6 space-y-4">
+            <div className="p-4 rounded-lg bg-amber-50 dark:bg-amber-950/30 border border-amber-200 dark:border-amber-800 space-y-4">
+              <div className="flex items-center justify-between">
+                <div>
+                  <h4 className="font-medium text-sm mb-1 flex items-center gap-2">
+                    <RefreshCw className="h-4 w-4" />
+                    Change Calendar
+                  </h4>
+                  <p className="text-sm text-muted-foreground">
+                    Select a new calendar to replace the current one. Current calendar: <span className="font-medium">{existingConfig.calendar_name || 'Unnamed'}</span>
+                  </p>
+                </div>
+                <Button
+                  type="button"
+                  variant="ghost"
+                  size="sm"
+                  onClick={() => {
+                    setIsChangingCalendar(false)
+                    setCalendarSource('new')
+                    setSelectedExistingCalendarId(null)
+                  }}
+                >
+                  <X className="h-4 w-4 mr-1" />
+                  Cancel
+                </Button>
+              </div>
+              
+              <RadioGroup
+                value={calendarSource}
+                onValueChange={(value: 'new' | 'existing') => {
+                  setCalendarSource(value)
+                  setSelectedExistingCalendarId(null)
+                }}
+                className="grid grid-cols-1 md:grid-cols-2 gap-3"
+              >
+                <Label
+                  htmlFor="change-new"
+                  className={cn(
+                    "flex items-start gap-3 p-4 rounded-lg border-2 cursor-pointer transition-all",
+                    calendarSource === 'new' 
+                      ? "border-primary bg-primary/5" 
+                      : "border-muted hover:border-muted-foreground/50"
+                  )}
+                >
+                  <RadioGroupItem value="new" id="change-new" className="mt-0.5" />
+                  <div className="flex-1">
+                    <div className="flex items-center gap-2 font-medium">
+                      <Plus className="h-4 w-4" />
+                      Create New Calendar
+                    </div>
+                    <p className="text-sm text-muted-foreground mt-1">
+                      Create a new Google Calendar for this agent.
+                    </p>
+                  </div>
+                </Label>
+                
+                <Label
+                  htmlFor="change-existing"
+                  className={cn(
+                    "flex items-start gap-3 p-4 rounded-lg border-2 cursor-pointer transition-all",
+                    calendarSource === 'existing' 
+                      ? "border-primary bg-primary/5" 
+                      : "border-muted hover:border-muted-foreground/50",
+                    availableCalendars.length === 0 && "opacity-50 cursor-not-allowed"
+                  )}
+                >
+                  <RadioGroupItem 
+                    value="existing" 
+                    id="change-existing" 
+                    className="mt-0.5"
+                    disabled={availableCalendars.length === 0}
+                  />
+                  <div className="flex-1">
+                    <div className="flex items-center gap-2 font-medium">
+                      <Link2 className="h-4 w-4" />
+                      Use Existing Calendar
+                    </div>
+                    <p className="text-sm text-muted-foreground mt-1">
+                      {availableCalendars.length > 0 
+                        ? `Share a calendar from another agent (${availableCalendars.length} available).`
+                        : "No other calendars available in this workspace."
+                      }
+                    </p>
+                  </div>
+                </Label>
+              </RadioGroup>
+
+              {/* Existing Calendar Selection */}
+              {calendarSource === 'existing' && availableCalendars.length > 0 && (
+                <div className="space-y-2 pt-2">
+                  <Label>Select Calendar</Label>
+                  <Select
+                    value={selectedExistingCalendarId || ""}
+                    onValueChange={setSelectedExistingCalendarId}
+                  >
+                    <SelectTrigger>
+                      <SelectValue placeholder="Choose an existing calendar..." />
+                    </SelectTrigger>
+                    <SelectContent>
+                      {availableCalendars.map((cal) => (
+                        <SelectItem key={cal.calendar_id} value={cal.calendar_id}>
+                          <div className="flex flex-col">
+                            <span className="font-medium">
+                              {cal.calendar_name || `Calendar - ${cal.agent_name}`}
+                            </span>
+                            <span className="text-xs text-muted-foreground">
+                              Used by: {cal.agents_using?.map(a => a.name).join(', ') || cal.agent_name}
+                            </span>
+                          </div>
+                        </SelectItem>
+                      ))}
+                    </SelectContent>
+                  </Select>
+                </div>
+              )}
+
+              {/* Change Calendar Button */}
+              <div className="pt-2 flex gap-2">
+                <Button
+                  type="button"
+                  onClick={handleChangeCalendar}
+                  disabled={
+                    isCreatingCalendar || 
+                    (calendarSource === 'existing' && !selectedExistingCalendarId)
+                  }
+                >
+                  {isCreatingCalendar ? (
+                    <>
+                      <Loader2 className="mr-2 h-4 w-4 animate-spin" />
+                      Switching...
+                    </>
+                  ) : (
+                    <>
+                      <RefreshCw className="mr-2 h-4 w-4" />
+                      Switch Calendar
+                    </>
+                  )}
+                </Button>
+                <Button
+                  type="button"
+                  variant="ghost"
+                  onClick={() => {
+                    setIsChangingCalendar(false)
+                    setCalendarSource('new')
+                    setSelectedExistingCalendarId(null)
+                  }}
+                >
+                  Cancel
+                </Button>
+              </div>
+
+              <p className="text-xs text-amber-700 dark:text-amber-300">
+                ⚠️ Switching calendars will disconnect this agent from the current calendar. Existing appointments will remain in the old calendar.
+              </p>
+            </div>
           </div>
         )}
 

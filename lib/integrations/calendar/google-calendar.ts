@@ -278,6 +278,61 @@ export async function createCalendar(
 }
 
 /**
+ * Find a calendar by name (summary) in Google Calendar
+ * Used to check if a calendar with the expected name already exists
+ * before creating a new one to prevent duplicates
+ */
+export async function findCalendarByName(
+  accessToken: string,
+  calendarName: string
+): Promise<CalendarServiceResult<{ id: string; summary: string } | null>> {
+  try {
+    const listResult = await listCalendars(accessToken)
+    
+    if (!listResult.success || !listResult.data) {
+      return {
+        success: false,
+        error: listResult.error || 'Failed to list calendars',
+      }
+    }
+
+    const calendars = listResult.data.items || []
+    
+    // Normalize the search name for comparison
+    const normalizedSearchName = calendarName.toLowerCase().trim()
+    
+    console.log('[GoogleCalendar] Searching for calendar:', {
+      searchName: calendarName,
+      normalizedSearchName,
+      totalCalendars: calendars.length,
+      calendarNames: calendars.map(c => c.summary),
+    })
+    
+    const matchingCalendar = calendars.find((cal) => {
+      const calSummary = cal.summary?.toLowerCase().trim() || ''
+      return calSummary === normalizedSearchName
+    })
+
+    if (matchingCalendar) {
+      console.log('[GoogleCalendar] Found existing calendar with name:', calendarName, 'ID:', matchingCalendar.id)
+      return {
+        success: true,
+        data: { id: matchingCalendar.id, summary: matchingCalendar.summary || calendarName },
+      }
+    }
+
+    console.log('[GoogleCalendar] No calendar found with name:', calendarName)
+    return { success: true, data: null }
+  } catch (error) {
+    console.error('[GoogleCalendar] Find calendar by name exception:', error)
+    return {
+      success: false,
+      error: error instanceof Error ? error.message : 'Unknown error',
+    }
+  }
+}
+
+/**
  * Delete a calendar
  * Used when deleting an agent to clean up its calendar
  */

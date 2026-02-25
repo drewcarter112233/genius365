@@ -143,7 +143,8 @@ export const VAPI_TOOL_REGISTRY: Record<string, BuiltInToolDefinition> = {
   },
 
   // ========================================
-  // GOHIGHLEVEL
+  // GOHIGHLEVEL (Coming Soon)
+  // Will be implemented as custom function tools
   // ========================================
   goHighLevelCalendarAvailability: {
     key: 'goHighLevelCalendarAvailability',
@@ -152,6 +153,7 @@ export const VAPI_TOOL_REGISTRY: Record<string, BuiltInToolDefinition> = {
     category: 'ghl',
     providers: { vapi: true, retell: false },
     isNative: false,
+    comingSoon: true,
     description: 'Check availability in GoHighLevel calendar.',
     icon: 'CalendarCheck',
   },
@@ -162,6 +164,7 @@ export const VAPI_TOOL_REGISTRY: Record<string, BuiltInToolDefinition> = {
     category: 'ghl',
     providers: { vapi: true, retell: false },
     isNative: false,
+    comingSoon: true,
     description: 'Create appointments in GoHighLevel.',
     icon: 'CalendarPlus',
   },
@@ -172,6 +175,7 @@ export const VAPI_TOOL_REGISTRY: Record<string, BuiltInToolDefinition> = {
     category: 'ghl',
     providers: { vapi: true, retell: false },
     isNative: false,
+    comingSoon: true,
     description: 'Create contacts in GoHighLevel CRM.',
     icon: 'UserPlus',
   },
@@ -182,6 +186,7 @@ export const VAPI_TOOL_REGISTRY: Record<string, BuiltInToolDefinition> = {
     category: 'ghl',
     providers: { vapi: true, retell: false },
     isNative: false,
+    comingSoon: true,
     description: 'Lookup contacts in GoHighLevel CRM.',
     icon: 'UserSearch',
   },

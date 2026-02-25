@@ -32,10 +32,6 @@ const INTEGRATION_TOOL_TYPES = [
   'googleSheetsRowAppend',
   'slackSendMessage',
   'smsSend',
-  'goHighLevelCalendarAvailability',
-  'goHighLevelCalendarEventCreate',
-  'goHighLevelContactCreate',
-  'goHighLevelContactGet',
   'query',
   'mcp',
 ] as const
@@ -199,7 +195,7 @@ export function mapFunctionToolToVapi(
     })
   }
 
-  // Handle integration tools (Google, GHL, Slack, etc.)
+  // Handle integration tools (Google, Slack, etc.)
   if (isIntegrationToolType(toolType)) {
     return {
       type: toolType,
