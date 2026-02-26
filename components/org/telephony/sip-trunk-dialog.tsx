@@ -63,20 +63,13 @@ export function SipTrunkDialog({ open, onOpenChange, sipTrunkId }: SipTrunkDialo
       sip_transport: "udp",
       sip_username: "",
       sip_password: "",
-      sip_realm: "",
-      register: true,
-      registration_expiry: 3600,
-      outbound_proxy: "",
-      outbound_caller_id: "",
       is_default: false,
     } as CreateSipTrunkInput,
   })
 
   const sipTransport = watch("sip_transport")
   const isDefault = watch("is_default")
-  const registerEnabled = watch("register")
 
-  // Load existing data when editing
   useEffect(() => {
     if (sipTrunk && isEditing) {
       reset({
@@ -86,12 +79,7 @@ export function SipTrunkDialog({ open, onOpenChange, sipTrunkId }: SipTrunkDialo
         sip_port: sipTrunk.sip_port,
         sip_transport: sipTrunk.sip_transport as "udp" | "tcp" | "tls",
         sip_username: sipTrunk.sip_username,
-        sip_password: "", // Don't show existing password
-        sip_realm: sipTrunk.sip_realm || "",
-        register: sipTrunk.register,
-        registration_expiry: sipTrunk.registration_expiry,
-        outbound_proxy: sipTrunk.outbound_proxy || "",
-        outbound_caller_id: sipTrunk.outbound_caller_id || "",
+        sip_password: "",
         is_default: sipTrunk.is_default,
       })
     } else if (!isEditing) {
@@ -103,11 +91,6 @@ export function SipTrunkDialog({ open, onOpenChange, sipTrunkId }: SipTrunkDialo
         sip_transport: "udp",
         sip_username: "",
         sip_password: "",
-        sip_realm: "",
-        register: true,
-        registration_expiry: 3600,
-        outbound_proxy: "",
-        outbound_caller_id: "",
         is_default: false,
       })
     }
@@ -116,7 +99,6 @@ export function SipTrunkDialog({ open, onOpenChange, sipTrunkId }: SipTrunkDialo
   const onSubmit = async (data: CreateSipTrunkInput) => {
     try {
       if (isEditing && sipTrunkId) {
-        // Only include password if it was changed
         const updateData = { ...data }
         if (!updateData.sip_password) {
           delete (updateData as Record<string, unknown>).sip_password
@@ -133,7 +115,7 @@ export function SipTrunkDialog({ open, onOpenChange, sipTrunkId }: SipTrunkDialo
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className="max-w-2xl max-h-[90vh] overflow-y-auto">
+      <DialogContent className="max-w-lg max-h-[90vh] overflow-y-auto">
         <DialogHeader>
           <DialogTitle className="flex items-center gap-2">
             <Server className="h-5 w-5" />
@@ -142,7 +124,7 @@ export function SipTrunkDialog({ open, onOpenChange, sipTrunkId }: SipTrunkDialo
           <DialogDescription>
             {isEditing
               ? "Update your SIP trunk configuration."
-              : "Configure a new SIP trunk for BYO telephony."}
+              : "Configure a new SIP trunk connection for BYO telephony."}
           </DialogDescription>
         </DialogHeader>
 
@@ -151,17 +133,14 @@ export function SipTrunkDialog({ open, onOpenChange, sipTrunkId }: SipTrunkDialo
             <Loader2 className="h-8 w-8 animate-spin text-muted-foreground" />
           </div>
         ) : (
-          <form onSubmit={handleSubmit((data) => onSubmit(data as unknown as CreateSipTrunkInput))} className="space-y-6">
-            {/* Basic Info */}
+          <form onSubmit={handleSubmit((data) => onSubmit(data as unknown as CreateSipTrunkInput))} className="space-y-5">
             <div className="space-y-4">
-              <h3 className="text-sm font-medium text-muted-foreground">Basic Information</h3>
-              
               <div className="grid gap-4 sm:grid-cols-2">
                 <div className="space-y-2">
                   <Label htmlFor="name">Name *</Label>
                   <Input
                     id="name"
-                    placeholder="My SIP Trunk"
+                    placeholder="e.g. Atom SIP"
                     {...register("name")}
                   />
                   {errors.name && (
@@ -190,7 +169,6 @@ export function SipTrunkDialog({ open, onOpenChange, sipTrunkId }: SipTrunkDialo
               </div>
             </div>
 
-            {/* Server Configuration */}
             <div className="space-y-4">
               <h3 className="text-sm font-medium text-muted-foreground">Server Configuration</h3>
               
@@ -199,7 +177,7 @@ export function SipTrunkDialog({ open, onOpenChange, sipTrunkId }: SipTrunkDialo
                   <Label htmlFor="sip_server">SIP Server *</Label>
                   <Input
                     id="sip_server"
-                    placeholder="sip.example.com"
+                    placeholder="sip.example.com or IP address"
                     {...register("sip_server")}
                   />
                   {errors.sip_server && (
@@ -239,7 +217,6 @@ export function SipTrunkDialog({ open, onOpenChange, sipTrunkId }: SipTrunkDialo
               </div>
             </div>
 
-            {/* Authentication */}
             <div className="space-y-4">
               <h3 className="text-sm font-medium text-muted-foreground">Authentication</h3>
               
@@ -248,7 +225,7 @@ export function SipTrunkDialog({ open, onOpenChange, sipTrunkId }: SipTrunkDialo
                   <Label htmlFor="sip_username">Username *</Label>
                   <Input
                     id="sip_username"
-                    placeholder="username"
+                    placeholder="SIP username or account ID"
                     {...register("sip_username")}
                   />
                   {errors.sip_username && (
@@ -264,7 +241,7 @@ export function SipTrunkDialog({ open, onOpenChange, sipTrunkId }: SipTrunkDialo
                     <Input
                       id="sip_password"
                       type={showPassword ? "text" : "password"}
-                      placeholder={isEditing ? "••••••••" : "password"}
+                      placeholder={isEditing ? "••••••••" : "SIP password"}
                       {...register("sip_password")}
                     />
                     <Button
@@ -284,71 +261,6 @@ export function SipTrunkDialog({ open, onOpenChange, sipTrunkId }: SipTrunkDialo
                   {errors.sip_password && (
                     <p className="text-sm text-red-500">{errors.sip_password.message}</p>
                   )}
-                </div>
-              </div>
-
-              <div className="space-y-2">
-                <Label htmlFor="sip_realm">Realm (Optional)</Label>
-                <Input
-                  id="sip_realm"
-                  placeholder="Optional authentication realm"
-                  {...register("sip_realm")}
-                />
-              </div>
-            </div>
-
-            {/* Registration */}
-            <div className="space-y-4">
-              <h3 className="text-sm font-medium text-muted-foreground">Registration</h3>
-              
-              <div className="flex items-center justify-between">
-                <div>
-                  <Label htmlFor="register">Enable Registration</Label>
-                  <p className="text-sm text-muted-foreground">
-                    Register with the SIP server to receive inbound calls
-                  </p>
-                </div>
-                <Switch
-                  id="register"
-                  checked={registerEnabled}
-                  onCheckedChange={(checked) => setValue("register", checked)}
-                />
-              </div>
-
-              {registerEnabled && (
-                <div className="space-y-2">
-                  <Label htmlFor="registration_expiry">Registration Expiry (seconds)</Label>
-                  <Input
-                    id="registration_expiry"
-                    type="number"
-                    placeholder="3600"
-                    {...register("registration_expiry", { valueAsNumber: true })}
-                  />
-                </div>
-              )}
-            </div>
-
-            {/* Outbound Settings */}
-            <div className="space-y-4">
-              <h3 className="text-sm font-medium text-muted-foreground">Outbound Settings (Optional)</h3>
-              
-              <div className="grid gap-4 sm:grid-cols-2">
-                <div className="space-y-2">
-                  <Label htmlFor="outbound_proxy">Outbound Proxy</Label>
-                  <Input
-                    id="outbound_proxy"
-                    placeholder="proxy.example.com"
-                    {...register("outbound_proxy")}
-                  />
-                </div>
-
-                <div className="space-y-2">
-                  <Label htmlFor="outbound_caller_id">Default Caller ID</Label>
-                  <Input
-                    id="outbound_caller_id"
-                    placeholder="+1234567890"
-                    {...register("outbound_caller_id")}
-                  />
                 </div>
               </div>
             </div>
@@ -378,4 +290,3 @@ export function SipTrunkDialog({ open, onOpenChange, sipTrunkId }: SipTrunkDialo
     </Dialog>
   )
 }
-

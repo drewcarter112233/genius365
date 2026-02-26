@@ -13,15 +13,14 @@ import {
   Trash2,
   Server,
   PhoneCall,
-  Check,
   AlertCircle,
   MoreVertical,
   Star,
-  Globe,
   Wifi,
   CloudUpload,
   CloudOff,
   RefreshCw,
+  Globe,
 } from "lucide-react"
 import {
   DropdownMenu,
@@ -64,20 +63,17 @@ export default function OrgTelephonyPage() {
   const syncPhoneNumber = useSyncPhoneNumber()
   const unsyncPhoneNumber = useUnsyncPhoneNumber()
 
-  // Dialog states
   const [sipTrunkDialogOpen, setSipTrunkDialogOpen] = useState(false)
   const [selectedSipTrunk, setSelectedSipTrunk] = useState<string | null>(null)
   const [phoneNumberDialogOpen, setPhoneNumberDialogOpen] = useState(false)
   const [selectedPhoneNumber, setSelectedPhoneNumber] = useState<string | null>(null)
   
-  // Delete confirmation states
   const [deleteType, setDeleteType] = useState<"sip-trunk" | "phone-number" | null>(null)
   const [itemToDelete, setItemToDelete] = useState<{ id: string; name: string } | null>(null)
 
   const isLoading = sipTrunksLoading || phoneNumbersLoading
   const hasError = sipTrunksError || phoneNumbersError
 
-  // Stats
   const totalPhoneNumbers = phoneNumbers?.length || 0
   const assignedNumbers = phoneNumbers?.filter(p => p.status === "assigned").length || 0
   const availableNumbers = phoneNumbers?.filter(p => p.status === "available").length || 0
@@ -118,18 +114,14 @@ export default function OrgTelephonyPage() {
 
   return (
     <div className="space-y-6">
-      {/* Page Header */}
-      <div className="flex items-center justify-between">
-        <div>
-          <h1 className="text-3xl font-bold">Telephony</h1>
-          <p className="text-muted-foreground mt-1">
-            Configure SIP trunks and manage phone numbers for your organization.
-          </p>
-        </div>
+      <div>
+        <h1 className="text-3xl font-bold">Telephony</h1>
+        <p className="text-muted-foreground mt-1">
+          Configure SIP trunks and manage phone numbers for your organization.
+        </p>
       </div>
 
-      {/* Stats Cards */}
-      <div className="grid grid-cols-1 md:grid-cols-4 gap-4">
+      <div className="grid grid-cols-2 md:grid-cols-4 gap-4">
         <Card>
           <CardContent className="pt-6">
             <div className="flex items-center justify-between">
@@ -137,8 +129,8 @@ export default function OrgTelephonyPage() {
                 <p className="text-sm font-medium text-muted-foreground">Phone Numbers</p>
                 <p className="text-2xl font-bold">{totalPhoneNumbers}</p>
               </div>
-              <div className="h-12 w-12 rounded-full bg-primary/10 flex items-center justify-center">
-                <Phone className="h-6 w-6 text-primary" />
+              <div className="h-10 w-10 rounded-full bg-primary/10 flex items-center justify-center">
+                <Phone className="h-5 w-5 text-primary" />
               </div>
             </div>
           </CardContent>
@@ -150,8 +142,8 @@ export default function OrgTelephonyPage() {
                 <p className="text-sm font-medium text-muted-foreground">Assigned</p>
                 <p className="text-2xl font-bold">{assignedNumbers}</p>
               </div>
-              <div className="h-12 w-12 rounded-full bg-green-500/10 flex items-center justify-center">
-                <PhoneCall className="h-6 w-6 text-green-600" />
+              <div className="h-10 w-10 rounded-full bg-green-500/10 flex items-center justify-center">
+                <PhoneCall className="h-5 w-5 text-green-600" />
               </div>
             </div>
           </CardContent>
@@ -163,8 +155,8 @@ export default function OrgTelephonyPage() {
                 <p className="text-sm font-medium text-muted-foreground">Available</p>
                 <p className="text-2xl font-bold">{availableNumbers}</p>
               </div>
-              <div className="h-12 w-12 rounded-full bg-blue-500/10 flex items-center justify-center">
-                <Globe className="h-6 w-6 text-blue-600" />
+              <div className="h-10 w-10 rounded-full bg-blue-500/10 flex items-center justify-center">
+                <Globe className="h-5 w-5 text-blue-600" />
               </div>
             </div>
           </CardContent>
@@ -176,22 +168,20 @@ export default function OrgTelephonyPage() {
                 <p className="text-sm font-medium text-muted-foreground">SIP Trunks</p>
                 <p className="text-2xl font-bold">{activeSipTrunks}</p>
               </div>
-              <div className="h-12 w-12 rounded-full bg-purple-500/10 flex items-center justify-center">
-                <Server className="h-6 w-6 text-purple-600" />
+              <div className="h-10 w-10 rounded-full bg-purple-500/10 flex items-center justify-center">
+                <Server className="h-5 w-5 text-purple-600" />
               </div>
             </div>
           </CardContent>
         </Card>
       </div>
 
-      {/* Loading State */}
       {isLoading && (
         <div className="flex items-center justify-center py-12">
           <Loader2 className="h-8 w-8 animate-spin text-muted-foreground" />
         </div>
       )}
 
-      {/* Error State */}
       {hasError && (
         <Card className="border-red-500/30 bg-red-500/5">
           <CardContent className="pt-6">
@@ -203,207 +193,18 @@ export default function OrgTelephonyPage() {
         </Card>
       )}
 
-      {/* Main Content */}
       {!isLoading && !hasError && (
-        <Tabs defaultValue="phone-numbers" className="space-y-4">
+        <Tabs defaultValue="sip-trunks" className="space-y-4">
           <TabsList>
-            <TabsTrigger value="phone-numbers" className="flex items-center gap-2">
-              <Phone className="h-4 w-4" />
-              Phone Numbers
-            </TabsTrigger>
             <TabsTrigger value="sip-trunks" className="flex items-center gap-2">
               <Server className="h-4 w-4" />
               SIP Trunks
             </TabsTrigger>
+            <TabsTrigger value="phone-numbers" className="flex items-center gap-2">
+              <Phone className="h-4 w-4" />
+              Phone Numbers
+            </TabsTrigger>
           </TabsList>
-
-          {/* Phone Numbers Tab */}
-          <TabsContent value="phone-numbers">
-            <Card>
-              <CardHeader>
-                <div className="flex items-center justify-between">
-                  <div>
-                    <CardTitle>Phone Numbers</CardTitle>
-                    <CardDescription>
-                      Manage your phone number inventory. Assign numbers to agents for inbound calls.
-                    </CardDescription>
-                  </div>
-                  <Button onClick={() => {
-                    setSelectedPhoneNumber(null)
-                    setPhoneNumberDialogOpen(true)
-                  }}>
-                    <Plus className="h-4 w-4 mr-2" />
-                    Add Number
-                  </Button>
-                </div>
-              </CardHeader>
-              <CardContent>
-                {phoneNumbers?.length === 0 ? (
-                  <div className="text-center py-12 border-2 border-dashed rounded-lg bg-muted/30">
-                    <Phone className="mx-auto h-12 w-12 text-muted-foreground mb-4" />
-                    <h3 className="text-lg font-semibold mb-2">No phone numbers configured</h3>
-                    <p className="text-muted-foreground mb-4 max-w-md mx-auto">
-                      Add phone numbers to enable inbound calling for your voice agents.
-                      Numbers can be assigned to specific agents or workspaces.
-                    </p>
-                    <Button onClick={() => {
-                      setSelectedPhoneNumber(null)
-                      setPhoneNumberDialogOpen(true)
-                    }}>
-                      <Plus className="h-4 w-4 mr-2" />
-                      Add Your First Number
-                    </Button>
-                  </div>
-                ) : (
-                  <div className="space-y-3">
-                    {phoneNumbers?.map((number) => (
-                      <div
-                        key={number.id}
-                        className="flex items-center justify-between p-4 rounded-lg border bg-card hover:bg-muted/50 transition-colors"
-                      >
-                        <div className="flex items-center gap-4">
-                          <div className="h-10 w-10 rounded-lg bg-primary/10 flex items-center justify-center">
-                            <Phone className="h-5 w-5 text-primary" />
-                          </div>
-                          <div>
-                            <div className="flex items-center gap-2">
-                              <p className="font-medium font-mono">
-                                {number.friendly_name || number.phone_number}
-                              </p>
-                              <Badge variant={number.status === "assigned" ? "default" : "secondary"}>
-                                {number.status}
-                              </Badge>
-                              {number.provider && (
-                                <Badge variant="outline" className="text-xs">
-                                  {number.provider.toUpperCase()}
-                                </Badge>
-                              )}
-                            </div>
-                            <div className="flex items-center gap-4 mt-1 text-sm text-muted-foreground">
-                              {number.phone_number_e164 && number.phone_number_e164 !== number.phone_number && (
-                                <span className="font-mono">{number.phone_number_e164}</span>
-                              )}
-                              {number.assignedAgent && (
-                                <span className="flex items-center gap-1">
-                                  <Check className="h-3 w-3 text-green-500" />
-                                  {number.assignedAgent.name}
-                                </span>
-                              )}
-                              {number.assignedWorkspace && (
-                                <span className="flex items-center gap-1">
-                                  <Globe className="h-3 w-3" />
-                                  {number.assignedWorkspace.name}
-                                </span>
-                              )}
-                              {number.sipTrunk && (
-                                <span className="flex items-center gap-1">
-                                  <Server className="h-3 w-3" />
-                                  {number.sipTrunk.name}
-                                </span>
-                              )}
-                            </div>
-                          </div>
-                        </div>
-                        <div className="flex items-center gap-2">
-                          {/* Sync Status Badge */}
-                          {number.external_id ? (
-                            <Badge className="bg-green-500/10 text-green-600 border-green-500/20">
-                              <CloudUpload className="h-3 w-3 mr-1" />
-                              Synced to {number.provider?.toUpperCase() || "Provider"}
-                            </Badge>
-                          ) : (
-                            <Badge variant="outline" className="text-muted-foreground">
-                              <CloudOff className="h-3 w-3 mr-1" />
-                              Not Synced
-                            </Badge>
-                          )}
-                          
-                          {/* Sync Dropdown - Show when not synced */}
-                          {!number.external_id && (
-                            <DropdownMenu>
-                              <DropdownMenuTrigger asChild>
-                                <Button
-                                  variant="default"
-                                  size="sm"
-                                  disabled={syncPhoneNumber.isPending}
-                                >
-                                  {syncPhoneNumber.isPending ? (
-                                    <Loader2 className="h-4 w-4 animate-spin" />
-                                  ) : (
-                                    <>
-                                      <CloudUpload className="h-4 w-4 mr-1" />
-                                      Sync to Provider
-                                    </>
-                                  )}
-                                </Button>
-                              </DropdownMenuTrigger>
-                              <DropdownMenuContent align="end">
-                                <DropdownMenuItem 
-                                  onClick={() => syncPhoneNumber.mutate({ id: number.id, provider: "vapi" })}
-                                  disabled={!number.sipTrunk && !number.sip_trunk_id}
-                                >
-                                  <CloudUpload className="h-4 w-4 mr-2 text-blue-600" />
-                                  Sync to VAPI
-                                  {!number.sipTrunk && !number.sip_trunk_id && (
-                                    <span className="text-xs text-muted-foreground ml-2">(Requires SIP Trunk)</span>
-                                  )}
-                                </DropdownMenuItem>
-                                <DropdownMenuItem 
-                                  onClick={() => syncPhoneNumber.mutate({ id: number.id, provider: "retell" })}
-                                >
-                                  <CloudUpload className="h-4 w-4 mr-2 text-purple-600" />
-                                  Sync to Retell
-                                </DropdownMenuItem>
-                              </DropdownMenuContent>
-                            </DropdownMenu>
-                          )}
-                          
-                          <Button
-                            variant="outline"
-                            size="sm"
-                            onClick={() => handleEditPhoneNumber(number.id)}
-                          >
-                            <Settings className="h-4 w-4 mr-1" />
-                            Manage
-                          </Button>
-                          <DropdownMenu>
-                            <DropdownMenuTrigger asChild>
-                              <Button variant="ghost" size="icon" className="h-8 w-8">
-                                <MoreVertical className="h-4 w-4" />
-                              </Button>
-                            </DropdownMenuTrigger>
-                            <DropdownMenuContent align="end">
-                              <DropdownMenuItem onClick={() => handleEditPhoneNumber(number.id)}>
-                                <Settings className="h-4 w-4 mr-2" />
-                                Edit
-                              </DropdownMenuItem>
-                              {number.external_id && (
-                                <DropdownMenuItem
-                                  onClick={() => unsyncPhoneNumber.mutate(number.id)}
-                                  disabled={unsyncPhoneNumber.isPending}
-                                >
-                                  <CloudOff className="h-4 w-4 mr-2" />
-                                  Unsync from {number.provider?.toUpperCase() || "Provider"}
-                                </DropdownMenuItem>
-                              )}
-                              <DropdownMenuSeparator />
-                              <DropdownMenuItem
-                                className="text-red-600 focus:text-red-600"
-                                onClick={() => handleDeleteClick("phone-number", number.id, number.phone_number)}
-                              >
-                                <Trash2 className="h-4 w-4 mr-2" />
-                                Delete
-                              </DropdownMenuItem>
-                            </DropdownMenuContent>
-                          </DropdownMenu>
-                        </div>
-                      </div>
-                    ))}
-                  </div>
-                )}
-              </CardContent>
-            </Card>
-          </TabsContent>
 
           {/* SIP Trunks Tab */}
           <TabsContent value="sip-trunks">
@@ -466,29 +267,18 @@ export default function OrgTelephonyPage() {
                                 {trunk.is_active ? "Active" : "Inactive"}
                               </Badge>
                             </div>
-                            <div className="flex items-center gap-4 mt-1 text-sm text-muted-foreground">
-                              <span className="font-mono">
+                            <div className="flex items-center gap-3 mt-1 text-sm text-muted-foreground">
+                              <span className="font-mono text-xs">
                                 {trunk.sip_server}:{trunk.sip_port}
                               </span>
                               <span className="flex items-center gap-1">
                                 <Wifi className="h-3 w-3" />
                                 {trunk.sip_transport.toUpperCase()}
                               </span>
-                              {trunk.registration_status && (
-                                <span className={`flex items-center gap-1 ${
-                                  trunk.registration_status === "registered" 
-                                    ? "text-green-600" 
-                                    : "text-yellow-600"
-                                }`}>
-                                  <Check className="h-3 w-3" />
-                                  {trunk.registration_status}
-                                </span>
-                              )}
                             </div>
                           </div>
                         </div>
                         <div className="flex items-center gap-2">
-                          {/* Sync Status Badge */}
                           {trunk.external_credential_id ? (
                             <Badge className="bg-green-500/10 text-green-600 border-green-500/20">
                               <CloudUpload className="h-3 w-3 mr-1" />
@@ -501,7 +291,6 @@ export default function OrgTelephonyPage() {
                             </Badge>
                           )}
                           
-                          {/* Sync Button */}
                           {trunk.external_credential_id ? (
                             <Button
                               variant="outline"
@@ -582,24 +371,210 @@ export default function OrgTelephonyPage() {
               </CardContent>
             </Card>
           </TabsContent>
+
+          {/* Phone Numbers Tab */}
+          <TabsContent value="phone-numbers">
+            <Card>
+              <CardHeader>
+                <div className="flex items-center justify-between">
+                  <div>
+                    <CardTitle>Phone Numbers</CardTitle>
+                    <CardDescription>
+                      Manage your phone number inventory. Assign numbers to agents for inbound and outbound calls.
+                    </CardDescription>
+                  </div>
+                  <Button onClick={() => {
+                    setSelectedPhoneNumber(null)
+                    setPhoneNumberDialogOpen(true)
+                  }}>
+                    <Plus className="h-4 w-4 mr-2" />
+                    Add Number
+                  </Button>
+                </div>
+              </CardHeader>
+              <CardContent>
+                {phoneNumbers?.length === 0 ? (
+                  <div className="text-center py-12 border-2 border-dashed rounded-lg bg-muted/30">
+                    <Phone className="mx-auto h-12 w-12 text-muted-foreground mb-4" />
+                    <h3 className="text-lg font-semibold mb-2">No phone numbers configured</h3>
+                    <p className="text-muted-foreground mb-4 max-w-md mx-auto">
+                      Add phone numbers to enable calling for your voice agents.
+                      Numbers can be assigned to specific agents or workspaces.
+                    </p>
+                    <Button onClick={() => {
+                      setSelectedPhoneNumber(null)
+                      setPhoneNumberDialogOpen(true)
+                    }}>
+                      <Plus className="h-4 w-4 mr-2" />
+                      Add Your First Number
+                    </Button>
+                  </div>
+                ) : (
+                  <div className="space-y-3">
+                    {phoneNumbers?.map((number) => (
+                      <div
+                        key={number.id}
+                        className="flex items-center justify-between p-4 rounded-lg border bg-card hover:bg-muted/50 transition-colors"
+                      >
+                        <div className="flex items-center gap-4">
+                          <div className="h-10 w-10 rounded-lg bg-primary/10 flex items-center justify-center">
+                            <Phone className="h-5 w-5 text-primary" />
+                          </div>
+                          <div>
+                            <div className="flex items-center gap-2">
+                              <p className="font-medium">
+                                {number.friendly_name || number.phone_number}
+                              </p>
+                              <Badge variant={number.status === "assigned" ? "default" : "secondary"}>
+                                {number.status}
+                              </Badge>
+                              {number.provider && (
+                                <Badge variant="outline" className="text-xs">
+                                  {number.provider.toUpperCase()}
+                                </Badge>
+                              )}
+                            </div>
+                            <div className="flex items-center gap-3 mt-1 text-sm text-muted-foreground">
+                              {number.friendly_name && (
+                                <span className="font-mono text-xs">{number.phone_number}</span>
+                              )}
+                              {number.phone_number_e164 && number.phone_number_e164 !== number.phone_number && (
+                                <span className="font-mono text-xs">{number.phone_number_e164}</span>
+                              )}
+                              {number.assignedAgent && (
+                                <span className="flex items-center gap-1 text-green-600">
+                                  <PhoneCall className="h-3 w-3" />
+                                  {number.assignedAgent.name}
+                                </span>
+                              )}
+                              {number.assignedWorkspace && (
+                                <span className="flex items-center gap-1">
+                                  <Globe className="h-3 w-3" />
+                                  {number.assignedWorkspace.name}
+                                </span>
+                              )}
+                              {number.sipTrunk && (
+                                <span className="flex items-center gap-1">
+                                  <Server className="h-3 w-3" />
+                                  {number.sipTrunk.name}
+                                </span>
+                              )}
+                            </div>
+                          </div>
+                        </div>
+                        <div className="flex items-center gap-2">
+                          {number.external_id ? (
+                            <Badge className="bg-green-500/10 text-green-600 border-green-500/20">
+                              <CloudUpload className="h-3 w-3 mr-1" />
+                              Synced to {number.provider?.toUpperCase() || "Provider"}
+                            </Badge>
+                          ) : (
+                            <Badge variant="outline" className="text-muted-foreground">
+                              <CloudOff className="h-3 w-3 mr-1" />
+                              Not Synced
+                            </Badge>
+                          )}
+                          
+                          {!number.external_id && (
+                            <DropdownMenu>
+                              <DropdownMenuTrigger asChild>
+                                <Button
+                                  variant="default"
+                                  size="sm"
+                                  disabled={syncPhoneNumber.isPending}
+                                >
+                                  {syncPhoneNumber.isPending ? (
+                                    <Loader2 className="h-4 w-4 animate-spin" />
+                                  ) : (
+                                    <>
+                                      <CloudUpload className="h-4 w-4 mr-1" />
+                                      Sync
+                                    </>
+                                  )}
+                                </Button>
+                              </DropdownMenuTrigger>
+                              <DropdownMenuContent align="end">
+                                <DropdownMenuItem 
+                                  onClick={() => syncPhoneNumber.mutate({ id: number.id, provider: "vapi" })}
+                                  disabled={!number.sipTrunk && !number.sip_trunk_id}
+                                >
+                                  <CloudUpload className="h-4 w-4 mr-2 text-blue-600" />
+                                  Sync to VAPI
+                                  {!number.sipTrunk && !number.sip_trunk_id && (
+                                    <span className="text-xs text-muted-foreground ml-2">(Requires SIP Trunk)</span>
+                                  )}
+                                </DropdownMenuItem>
+                                <DropdownMenuItem 
+                                  onClick={() => syncPhoneNumber.mutate({ id: number.id, provider: "retell" })}
+                                >
+                                  <CloudUpload className="h-4 w-4 mr-2 text-purple-600" />
+                                  Sync to Retell
+                                </DropdownMenuItem>
+                              </DropdownMenuContent>
+                            </DropdownMenu>
+                          )}
+                          
+                          <Button
+                            variant="outline"
+                            size="sm"
+                            onClick={() => handleEditPhoneNumber(number.id)}
+                          >
+                            <Settings className="h-4 w-4 mr-1" />
+                            Manage
+                          </Button>
+                          <DropdownMenu>
+                            <DropdownMenuTrigger asChild>
+                              <Button variant="ghost" size="icon" className="h-8 w-8">
+                                <MoreVertical className="h-4 w-4" />
+                              </Button>
+                            </DropdownMenuTrigger>
+                            <DropdownMenuContent align="end">
+                              <DropdownMenuItem onClick={() => handleEditPhoneNumber(number.id)}>
+                                <Settings className="h-4 w-4 mr-2" />
+                                Edit
+                              </DropdownMenuItem>
+                              {number.external_id && (
+                                <DropdownMenuItem
+                                  onClick={() => unsyncPhoneNumber.mutate(number.id)}
+                                  disabled={unsyncPhoneNumber.isPending}
+                                >
+                                  <CloudOff className="h-4 w-4 mr-2" />
+                                  Unsync from {number.provider?.toUpperCase() || "Provider"}
+                                </DropdownMenuItem>
+                              )}
+                              <DropdownMenuSeparator />
+                              <DropdownMenuItem
+                                className="text-red-600 focus:text-red-600"
+                                onClick={() => handleDeleteClick("phone-number", number.id, number.phone_number)}
+                              >
+                                <Trash2 className="h-4 w-4 mr-2" />
+                                Delete
+                              </DropdownMenuItem>
+                            </DropdownMenuContent>
+                          </DropdownMenu>
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </CardContent>
+            </Card>
+          </TabsContent>
         </Tabs>
       )}
 
-      {/* SIP Trunk Dialog */}
       <SipTrunkDialog
         open={sipTrunkDialogOpen}
         onOpenChange={setSipTrunkDialogOpen}
         sipTrunkId={selectedSipTrunk}
       />
 
-      {/* Phone Number Dialog */}
       <PhoneNumberDialog
         open={phoneNumberDialogOpen}
         onOpenChange={setPhoneNumberDialogOpen}
         phoneNumberId={selectedPhoneNumber}
       />
 
-      {/* Delete Confirmation Dialog */}
       <AlertDialog open={!!deleteType} onOpenChange={() => {
         setDeleteType(null)
         setItemToDelete(null)
@@ -633,4 +608,3 @@ export default function OrgTelephonyPage() {
     </div>
   )
 }
-

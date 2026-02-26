@@ -177,11 +177,6 @@ export async function PATCH(request: NextRequest, { params }: RouteParams) {
     if (validatedData.sip_transport !== undefined) updateData.sipTransport = validatedData.sip_transport
     if (validatedData.sip_username !== undefined) updateData.sipUsername = validatedData.sip_username
     if (validatedData.sip_password !== undefined) updateData.sipPassword = validatedData.sip_password
-    if (validatedData.sip_realm !== undefined) updateData.sipRealm = validatedData.sip_realm
-    if (validatedData.register !== undefined) updateData.register = validatedData.register
-    if (validatedData.registration_expiry !== undefined) updateData.registrationExpiry = validatedData.registration_expiry
-    if (validatedData.outbound_proxy !== undefined) updateData.outboundProxy = validatedData.outbound_proxy
-    if (validatedData.outbound_caller_id !== undefined) updateData.outboundCallerId = validatedData.outbound_caller_id
     if (validatedData.is_default !== undefined) updateData.isDefault = validatedData.is_default
 
     const sipTrunk = await prisma!.sipTrunk.update({

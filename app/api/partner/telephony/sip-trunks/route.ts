@@ -154,12 +154,7 @@ export async function POST(request: NextRequest) {
         sipPort: validatedData.sip_port,
         sipTransport: validatedData.sip_transport,
         sipUsername: validatedData.sip_username,
-        sipPassword: validatedData.sip_password, // TODO: Encrypt this
-        sipRealm: validatedData.sip_realm,
-        register: validatedData.register,
-        registrationExpiry: validatedData.registration_expiry,
-        outboundProxy: validatedData.outbound_proxy,
-        outboundCallerId: validatedData.outbound_caller_id,
+        sipPassword: validatedData.sip_password,
         isDefault: validatedData.is_default,
         isActive: true,
         createdBy: userId,

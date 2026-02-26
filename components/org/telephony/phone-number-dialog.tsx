@@ -15,7 +15,6 @@ import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
 import { Textarea } from "@/components/ui/textarea"
-import { Switch } from "@/components/ui/switch"
 import {
   Select,
   SelectContent,
@@ -65,20 +64,13 @@ export function PhoneNumberDialog({ open, onOpenChange, phoneNumberId }: PhoneNu
       external_id: "",
       sip_uri: "",
       sip_trunk_id_ref: undefined,
-      supports_inbound: true,
-      supports_outbound: true,
-      supports_sms: false,
       config: {},
     } as CreatePhoneNumberInput,
   })
 
   const provider = watch("provider")
-  const supportsInbound = watch("supports_inbound")
-  const supportsOutbound = watch("supports_outbound")
-  const supportsSms = watch("supports_sms")
   const selectedTrunkId = watch("sip_trunk_id_ref")
 
-  // Load existing data when editing
   useEffect(() => {
     if (phoneNumber && isEditing) {
       reset({
@@ -91,9 +83,6 @@ export function PhoneNumberDialog({ open, onOpenChange, phoneNumberId }: PhoneNu
         external_id: phoneNumber.external_id || "",
         sip_uri: phoneNumber.sip_uri || "",
         sip_trunk_id_ref: phoneNumber.sip_trunk_id_ref || undefined,
-        supports_inbound: phoneNumber.supports_inbound,
-        supports_outbound: phoneNumber.supports_outbound,
-        supports_sms: phoneNumber.supports_sms,
         config: (phoneNumber.config as Record<string, unknown>) || {},
       })
     } else if (!isEditing) {
@@ -107,15 +96,11 @@ export function PhoneNumberDialog({ open, onOpenChange, phoneNumberId }: PhoneNu
         external_id: "",
         sip_uri: "",
         sip_trunk_id_ref: undefined,
-        supports_inbound: true,
-        supports_outbound: true,
-        supports_sms: false,
         config: {},
       })
     }
   }, [phoneNumber, isEditing, reset])
 
-  // Auto-generate SIP URI when trunk is selected
   useEffect(() => {
     if (provider === "sip" && selectedTrunkId) {
       const trunk = sipTrunks?.find(t => t.id === selectedTrunkId)
@@ -143,7 +128,7 @@ export function PhoneNumberDialog({ open, onOpenChange, phoneNumberId }: PhoneNu
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className="max-w-2xl max-h-[90vh] overflow-y-auto">
+      <DialogContent className="max-w-lg max-h-[90vh] overflow-y-auto">
         <DialogHeader>
           <DialogTitle className="flex items-center gap-2">
             <Phone className="h-5 w-5" />
@@ -152,7 +137,7 @@ export function PhoneNumberDialog({ open, onOpenChange, phoneNumberId }: PhoneNu
           <DialogDescription>
             {isEditing
               ? "Update phone number configuration."
-              : "Add a new phone number to your inventory."}
+              : "Add a new phone number to your organization's inventory."}
           </DialogDescription>
         </DialogHeader>
 
@@ -161,11 +146,8 @@ export function PhoneNumberDialog({ open, onOpenChange, phoneNumberId }: PhoneNu
             <Loader2 className="h-8 w-8 animate-spin text-muted-foreground" />
           </div>
         ) : (
-          <form onSubmit={handleSubmit((data) => onSubmit(data as unknown as CreatePhoneNumberInput))} className="space-y-6">
-            {/* Basic Info */}
+          <form onSubmit={handleSubmit((data) => onSubmit(data as unknown as CreatePhoneNumberInput))} className="space-y-5">
             <div className="space-y-4">
-              <h3 className="text-sm font-medium text-muted-foreground">Phone Number Details</h3>
-              
               <div className="grid gap-4 sm:grid-cols-2">
                 <div className="space-y-2">
                   <Label htmlFor="phone_number">Phone Number *</Label>
@@ -197,7 +179,7 @@ export function PhoneNumberDialog({ open, onOpenChange, phoneNumberId }: PhoneNu
                   <Label htmlFor="friendly_name">Friendly Name</Label>
                   <Input
                     id="friendly_name"
-                    placeholder="Main Support Line"
+                    placeholder="e.g. Outbound Line"
                     {...register("friendly_name")}
                   />
                 </div>
@@ -224,7 +206,6 @@ export function PhoneNumberDialog({ open, onOpenChange, phoneNumberId }: PhoneNu
               </div>
             </div>
 
-            {/* Provider Configuration */}
             <div className="space-y-4">
               <h3 className="text-sm font-medium text-muted-foreground">Provider Configuration</h3>
               
@@ -259,7 +240,6 @@ export function PhoneNumberDialog({ open, onOpenChange, phoneNumberId }: PhoneNu
                 )}
               </div>
 
-              {/* SIP-specific settings */}
               {provider === "sip" && (
                 <>
                   <div className="space-y-2">
@@ -281,7 +261,7 @@ export function PhoneNumberDialog({ open, onOpenChange, phoneNumberId }: PhoneNu
                     </Select>
                     {sipTrunks?.length === 0 && (
                       <p className="text-xs text-muted-foreground">
-                        No SIP trunks configured. Add one first.
+                        No SIP trunks configured. Add one in the SIP Trunks tab first.
                       </p>
                     )}
                   </div>
@@ -299,55 +279,6 @@ export function PhoneNumberDialog({ open, onOpenChange, phoneNumberId }: PhoneNu
                   </div>
                 </>
               )}
-            </div>
-
-            {/* Capabilities */}
-            <div className="space-y-4">
-              <h3 className="text-sm font-medium text-muted-foreground">Capabilities</h3>
-              
-              <div className="space-y-4">
-                <div className="flex items-center justify-between">
-                  <div>
-                    <Label htmlFor="supports_inbound">Supports Inbound</Label>
-                    <p className="text-sm text-muted-foreground">
-                      Can receive incoming calls
-                    </p>
-                  </div>
-                  <Switch
-                    id="supports_inbound"
-                    checked={supportsInbound}
-                    onCheckedChange={(checked) => setValue("supports_inbound", checked)}
-                  />
-                </div>
-
-                <div className="flex items-center justify-between">
-                  <div>
-                    <Label htmlFor="supports_outbound">Supports Outbound</Label>
-                    <p className="text-sm text-muted-foreground">
-                      Can make outgoing calls
-                    </p>
-                  </div>
-                  <Switch
-                    id="supports_outbound"
-                    checked={supportsOutbound}
-                    onCheckedChange={(checked) => setValue("supports_outbound", checked)}
-                  />
-                </div>
-
-                <div className="flex items-center justify-between">
-                  <div>
-                    <Label htmlFor="supports_sms">Supports SMS</Label>
-                    <p className="text-sm text-muted-foreground">
-                      Can send and receive SMS messages
-                    </p>
-                  </div>
-                  <Switch
-                    id="supports_sms"
-                    checked={supportsSms}
-                    onCheckedChange={(checked) => setValue("supports_sms", checked)}
-                  />
-                </div>
-              </div>
             </div>
 
             <DialogFooter>
@@ -375,4 +306,3 @@ export function PhoneNumberDialog({ open, onOpenChange, phoneNumberId }: PhoneNu
     </Dialog>
   )
 }
-

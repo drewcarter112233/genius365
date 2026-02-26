@@ -197,9 +197,6 @@ export async function PATCH(request: NextRequest, { params }: RouteParams) {
     if (validatedData.sip_uri !== undefined) updateData.sipUri = validatedData.sip_uri
     if (validatedData.sip_trunk_id_ref !== undefined) updateData.sipTrunkIdRef = validatedData.sip_trunk_id_ref
     if (validatedData.status !== undefined) updateData.status = validatedData.status
-    if (validatedData.supports_inbound !== undefined) updateData.supportsInbound = validatedData.supports_inbound
-    if (validatedData.supports_outbound !== undefined) updateData.supportsOutbound = validatedData.supports_outbound
-    if (validatedData.supports_sms !== undefined) updateData.supportsSms = validatedData.supports_sms
     if (validatedData.config !== undefined) updateData.config = validatedData.config
 
     // Handle assignment changes

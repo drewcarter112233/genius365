@@ -2463,11 +2463,6 @@ export const createSipTrunkSchema = z.object({
   sip_transport: z.enum(["udp", "tcp", "tls"]).default("udp"),
   sip_username: z.string().min(1, "SIP username is required").max(255),
   sip_password: z.string().min(1, "SIP password is required"),
-  sip_realm: z.string().max(255).optional().nullable(),
-  register: z.boolean().default(true),
-  registration_expiry: z.number().int().min(60).max(86400).default(3600),
-  outbound_proxy: z.string().max(255).optional().nullable(),
-  outbound_caller_id: z.string().max(50).optional().nullable(),
   is_default: z.boolean().default(false),
 })
 
@@ -2486,9 +2481,6 @@ export const createPhoneNumberSchema = z.object({
   external_id: z.string().max(255).optional().nullable(),
   sip_uri: z.string().max(500).optional().nullable(),
   sip_trunk_id_ref: z.string().uuid().optional().nullable(),
-  supports_inbound: z.boolean().default(true),
-  supports_outbound: z.boolean().default(true),
-  supports_sms: z.boolean().default(false),
   config: z.record(z.string(), z.unknown()).optional().default({}),
 })
 
