@@ -55,6 +55,55 @@ export interface DurationDistribution {
   "10+ min": number
 }
 
+export interface CallSuccessStats {
+  successful: number
+  failed: number
+  success_rate: number | null
+}
+
+export interface StructuredDataField {
+  count: number
+  values: string[]
+}
+
+export interface CallWithAnalysis {
+  id: string
+  external_id: string | null
+  status: string
+  duration_seconds: number | null
+  total_cost: number | null
+  sentiment: string | null
+  started_at: string | null
+  ended_at: string | null
+  summary: string | null
+  caller_name: string | null
+  phone_number: string | null
+  structured_data: Record<string, unknown> | null
+  analysis_data: Record<string, unknown> | null
+  call_successful: boolean | null
+  has_analysis: boolean
+  agent: {
+    id: string
+    name: string
+    provider: string
+  }
+}
+
+export interface PostCallAnalysisData {
+  calls_with_structured_data: number
+  calls_with_analysis_data: number
+  call_success_stats: CallSuccessStats
+  structured_data_fields: Record<string, StructuredDataField>
+  provider_breakdown: Record<string, number>
+  calls: CallWithAnalysis[]
+}
+
+export interface AnalyticsFilters {
+  days: number | "all"
+  agent: string
+  provider: string
+}
+
 export interface AnalyticsData {
   agents: AgentAnalytics[]
   summary: AnalyticsSummary
@@ -69,11 +118,14 @@ export interface AnalyticsData {
     >
     duration_distribution: DurationDistribution
   }
+  post_call_analysis?: PostCallAnalysisData
+  filters?: AnalyticsFilters
 }
 
 export interface UseWorkspaceAnalyticsOptions {
   days?: number
   agent?: string
+  provider?: string
 }
 
 /**
@@ -82,10 +134,10 @@ export interface UseWorkspaceAnalyticsOptions {
 export function useWorkspaceAnalytics(options: UseWorkspaceAnalyticsOptions = {}) {
   const params = useParams()
   const workspaceSlug = params.workspaceSlug as string
-  const { days = 1, agent = "all" } = options // Default to 1 day (today)
+  const { days = 1, agent = "all", provider = "all" } = options // Default to 1 day (today)
 
   return useQuery({
-    queryKey: ["workspace-analytics", workspaceSlug, days, agent],
+    queryKey: ["workspace-analytics", workspaceSlug, days, agent, provider],
     queryFn: async () => {
       const searchParams = new URLSearchParams()
       // days: 0 means "all time" - don't add days parameter to get all data
@@ -94,6 +146,9 @@ export function useWorkspaceAnalytics(options: UseWorkspaceAnalyticsOptions = {}
       }
       if (agent !== "all") {
         searchParams.set("agent", agent)
+      }
+      if (provider !== "all") {
+        searchParams.set("provider", provider)
       }
       const response = await fetch(`/api/w/${workspaceSlug}/analytics?${searchParams.toString()}`)
       if (!response.ok) throw new Error("Failed to fetch analytics")

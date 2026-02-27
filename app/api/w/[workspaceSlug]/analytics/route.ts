@@ -23,6 +23,7 @@ export async function GET(
     // If days is not provided or is 0, fetch all data (no date filter)
     const days = daysParam ? parseInt(daysParam, 10) : 0
     const agentFilter = searchParams.get("agent") || "all"
+    const providerFilter = searchParams.get("provider") || "all" // New provider filter
     
     // Calculate the date range (only if days > 0)
     const endDate = new Date()
@@ -100,12 +101,29 @@ export async function GET(
       })
     )
 
-    // Get overall workspace stats with sentiment (filtered by date range and optionally agent)
+    // Get overall workspace stats with sentiment (filtered by date range, agent, and provider)
     let workspaceQuery = adminClient
       .from("conversations")
-      .select("status, duration_seconds, total_cost, sentiment, started_at")
+      .select(`
+        id,
+        external_id,
+        status, 
+        duration_seconds, 
+        total_cost, 
+        sentiment, 
+        started_at,
+        ended_at,
+        summary,
+        caller_name,
+        phone_number,
+        structured_data,
+        analysis_data,
+        call_successful,
+        agent:ai_agents!inner(id, name, provider)
+      `)
       .eq("workspace_id", workspace.id)
       .is("deleted_at", null)
+      .order("started_at", { ascending: false })
     
     // Only apply date filter if days > 0
     if (startDateISO) {
@@ -114,6 +132,11 @@ export async function GET(
     
     if (agentFilter !== "all") {
       workspaceQuery = workspaceQuery.eq("agent_id", agentFilter)
+    }
+    
+    // Apply provider filter via agent relationship
+    if (providerFilter !== "all") {
+      workspaceQuery = workspaceQuery.eq("agent.provider", providerFilter)
     }
     
     const { data: allConversations } = await workspaceQuery
@@ -133,6 +156,14 @@ export async function GET(
       neutral: 0,
     }
 
+    // Post-call analysis stats
+    let callSuccessfulCount = 0
+    let callFailedCount = 0
+    let callsWithStructuredData = 0
+    let callsWithAnalysisData = 0
+    const structuredDataFields: Record<string, { count: number; values: string[] }> = {}
+    const providerBreakdown: Record<string, number> = {}
+
     allConversations?.forEach((conv) => {
       const sentiment = conv.sentiment as "positive" | "negative" | "neutral" | null
       if (sentiment) {
@@ -141,7 +172,64 @@ export async function GET(
         overallSentimentCounts.negative += counts.negative
         overallSentimentCounts.neutral += counts.neutral
       }
+      
+      // Track call success metrics
+      if (conv.call_successful === true) {
+        callSuccessfulCount++
+      } else if (conv.call_successful === false) {
+        callFailedCount++
+      }
+      
+      // Track structured data
+      if (conv.structured_data && typeof conv.structured_data === "object") {
+        callsWithStructuredData++
+        // Aggregate structured data field names and sample values
+        const structuredData = conv.structured_data as Record<string, unknown>
+        Object.entries(structuredData).forEach(([key, value]) => {
+          if (!structuredDataFields[key]) {
+            structuredDataFields[key] = { count: 0, values: [] }
+          }
+          structuredDataFields[key].count++
+          // Store sample values (max 5 unique)
+          if (value !== null && value !== undefined) {
+            const strValue = String(value)
+            if (!structuredDataFields[key].values.includes(strValue) && structuredDataFields[key].values.length < 5) {
+              structuredDataFields[key].values.push(strValue)
+            }
+          }
+        })
+      }
+      
+      // Track analysis data presence
+      if (conv.analysis_data) {
+        callsWithAnalysisData++
+      }
+      
+      // Track provider breakdown
+      const provider = (conv.agent as { provider?: string })?.provider || "unknown"
+      providerBreakdown[provider] = (providerBreakdown[provider] || 0) + 1
     })
+
+    // Build list of ALL calls for detail view (detail page handles empty states)
+    const allCallsForDetailView = allConversations
+      ?.map((conv) => ({
+        id: conv.id,
+        external_id: conv.external_id,
+        status: conv.status,
+        duration_seconds: conv.duration_seconds,
+        total_cost: conv.total_cost,
+        sentiment: conv.sentiment,
+        started_at: conv.started_at,
+        ended_at: conv.ended_at,
+        summary: conv.summary,
+        caller_name: conv.caller_name,
+        phone_number: conv.phone_number,
+        structured_data: conv.structured_data,
+        analysis_data: conv.analysis_data,
+        call_successful: conv.call_successful,
+        agent: conv.agent,
+        has_analysis: !!(conv.structured_data || conv.analysis_data || conv.call_successful !== null),
+      })) || []
     
     // Calculate average sentiment score (positive=100, neutral=50, negative=0)
     const sentimentTotal = overallSentimentCounts.positive + overallSentimentCounts.negative + overallSentimentCounts.neutral
@@ -150,6 +238,12 @@ export async function GET(
           ((overallSentimentCounts.positive * 100 + overallSentimentCounts.neutral * 50 + overallSentimentCounts.negative * 0) / sentimentTotal)
         )
       : 0
+    
+    // Calculate call success rate from post-call analysis
+    const callsWithSuccessEvaluation = callSuccessfulCount + callFailedCount
+    const callSuccessRate = callsWithSuccessEvaluation > 0 
+      ? (callSuccessfulCount / callsWithSuccessEvaluation) * 100 
+      : null
 
     // Calculate calls by date for trend data (using actual dates)
     const callsByDate: Record<string, { count: number; cost: number; duration: number }> = {}
@@ -224,6 +318,26 @@ export async function GET(
       trends: {
         calls_by_date: callsByDate,
         duration_distribution: durationBuckets,
+      },
+      // Post-call analysis aggregation
+      post_call_analysis: {
+        calls_with_structured_data: callsWithStructuredData,
+        calls_with_analysis_data: callsWithAnalysisData,
+        call_success_stats: {
+          successful: callSuccessfulCount,
+          failed: callFailedCount,
+          success_rate: callSuccessRate,
+        },
+        structured_data_fields: structuredDataFields,
+        provider_breakdown: providerBreakdown,
+        // All calls for detail view (detail page handles empty states)
+        calls: allCallsForDetailView,
+      },
+      // Applied filters for reference
+      filters: {
+        days: days || "all",
+        agent: agentFilter,
+        provider: providerFilter,
       },
     })
   } catch (error) {

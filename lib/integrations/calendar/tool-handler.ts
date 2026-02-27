@@ -404,8 +404,10 @@ async function handleCheckAvailability(
   agentId: string,
   args: Record<string, unknown>
 ): Promise<ToolCallResult> {
-  let date = args.date as string
-  const time = args.time as string | undefined
+  // Accept both 'date' and 'preferred_date' since AI models may use either
+  let date = (args.date || args.preferred_date) as string
+  // Accept both 'time' and 'preferred_time' for consistency
+  const time = (args.time || args.preferred_time) as string | undefined
 
   if (!date) {
     const { isoDate: today, formatted: todayFormatted } = getTodayInfo()

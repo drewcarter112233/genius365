@@ -46,6 +46,24 @@ export interface RetellMCPConfig {
 // RETELL LLM PAYLOAD TYPES
 // ============================================================================
 
+/**
+ * Post-call analysis variable definition for Retell Agent
+ * Reference: https://docs.retellai.com/api-references/create-agent
+ * NOTE: This must be set on the Agent payload, NOT on the LLM payload
+ */
+export interface RetellPostCallAnalysisVariable {
+  /** Name of the variable (e.g., "customer_name", "appointment_date") */
+  name: string
+  /** Type of the variable */
+  type: "string" | "number" | "boolean" | "enum"
+  /** Description explaining what value to extract */
+  description: string
+  /** For enum type, list of possible values */
+  enum_values?: string[]
+  /** Example values for better extraction accuracy */
+  examples?: string[]
+}
+
 export interface RetellLLMPayload {
   model: string
   general_prompt?: string
@@ -98,6 +116,17 @@ export interface RetellAgentPayload {
   opt_out_sensitive_data_storage?: boolean
   pronunciation_dictionary?: Record<string, string>[]
   webhook_url?: string
+  /**
+   * Webhook events to receive. Must include "call_analyzed" to get post-call analysis results.
+   * Default: ["call_started", "call_ended", "call_analyzed"]
+   */
+  webhook_events?: ("call_started" | "call_ended" | "call_analyzed")[]
+  /**
+   * Post-call analysis variables - MUST be set on agent, NOT on LLM
+   * Reference: https://docs.retellai.com/api-references/create-agent
+   * These are extracted by Retell after the call ends and sent via call_analyzed webhook
+   */
+  post_call_analysis_data?: RetellPostCallAnalysisVariable[]
 }
 
 // ============================================================================
@@ -452,7 +481,6 @@ export function mapToRetellAgent(agent: AIAgent, llmId: string): RetellAgentPayl
   }
 
   // Set webhook URL at agent level for call events (call_started, call_ended, etc)
-  // NEW: Use workspace-level webhook URL for call events
   // This is separate from LLM webhook_url which handles function calls
   const baseUrl = env.appUrl || "https://genius365.vercel.app"
   
@@ -463,6 +491,52 @@ export function mapToRetellAgent(agent: AIAgent, llmId: string): RetellAgentPayl
   
   // Use our workspace webhook for call events, fallback to user's custom URL
   payload.webhook_url = webhookUrl || config.tools_server_url
+
+  // Post-call analysis configuration
+  // IMPORTANT: post_call_analysis_data MUST be set on the Agent, NOT on the LLM
+  // Reference: https://docs.retellai.com/api-references/create-agent
+  if (config.post_call_analysis?.enabled && config.post_call_analysis.variables && config.post_call_analysis.variables.length > 0) {
+    const postCallAnalysisData: RetellPostCallAnalysisVariable[] = config.post_call_analysis.variables.map(
+      (variable: { name: string; type: string; description?: string; required?: boolean }) => {
+        // Map internal types to Retell types
+        const typeMap: Record<string, "string" | "number" | "boolean" | "enum"> = {
+          string: "string",
+          number: "number",
+          boolean: "boolean",
+          email: "string",
+          phone: "string",
+        }
+
+        const retellType = typeMap[variable.type] || "string"
+
+        const retellVariable: RetellPostCallAnalysisVariable = {
+          name: variable.name,
+          type: retellType,
+          description: variable.description || `Extract the ${variable.name.replace(/_/g, " ")} from the conversation`,
+        }
+
+        // Add type-specific examples for better extraction
+        if (variable.type === "email") {
+          retellVariable.description = `Extract the email address for ${variable.name.replace(/_/g, " ")}`
+          retellVariable.examples = ["john@example.com", "jane.doe@company.com"]
+        } else if (variable.type === "phone") {
+          retellVariable.description = `Extract the phone number for ${variable.name.replace(/_/g, " ")}`
+          retellVariable.examples = ["+1234567890", "0412345678"]
+        }
+
+        return retellVariable
+      }
+    )
+
+    if (postCallAnalysisData.length > 0) {
+      payload.post_call_analysis_data = postCallAnalysisData
+      // IMPORTANT: Explicitly include call_analyzed in webhook_events to receive post-call analysis results
+      // If webhook_events is not set, defaults are used. But if we set post_call_analysis_data,
+      // we MUST ensure call_analyzed is included.
+      payload.webhook_events = ["call_started", "call_ended", "call_analyzed"]
+      console.log(`[RetellMapper] Added ${postCallAnalysisData.length} post-call analysis variables to AGENT payload`)
+    }
+  }
 
   return payload
 }

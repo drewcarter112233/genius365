@@ -56,6 +56,23 @@ export const calendarSettingsSchema = z.object({
   existing_calendar_name: z.string().optional(),
 })
 
+// Post-call analysis variable schema (for VAPI structured outputs and Retell post-call analysis)
+export const postCallAnalysisVariableSchema = z.object({
+  name: z.string().min(1, "Variable name is required").regex(/^[a-zA-Z_][a-zA-Z0-9_]*$/, "Variable name must start with a letter or underscore and contain only alphanumeric characters"),
+  type: z.enum(["string", "number", "boolean", "email", "phone"]),
+  description: z.string().optional(),
+  required: z.boolean().default(false),
+})
+
+export type PostCallAnalysisVariable = z.infer<typeof postCallAnalysisVariableSchema>
+
+export const postCallAnalysisConfigSchema = z.object({
+  enabled: z.boolean().default(false),
+  variables: z.array(postCallAnalysisVariableSchema).default([]),
+})
+
+export type PostCallAnalysisConfig = z.infer<typeof postCallAnalysisConfigSchema>
+
 // Agent schema for workspace context (workspace comes from URL)
 export const createWorkspaceAgentSchema = z.object({
   name: z.string().min(1, "Name is required").max(40, "Agent name must be 40 characters or less"),
@@ -109,6 +126,8 @@ export const createWorkspaceAgentSchema = z.object({
       custom_variables: agentCustomVariablesArraySchema.optional(),
       // Calendar settings for agents with appointment tools
       calendar_settings: calendarSettingsSchema.optional(),
+      // Post-call analysis configuration (VAPI structured outputs / Retell post-call analysis)
+      post_call_analysis: postCallAnalysisConfigSchema.optional(),
     })
     .optional(),
   agent_secret_api_key: z.array(agentSecretApiKeySchema).optional().default([]),

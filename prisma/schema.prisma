@@ -655,6 +655,10 @@ model Conversation {
   errorMessage     String?       @map("error_message")
   errorCode        String?       @map("error_code")
   metadata         Json          @default("{}")
+  // Post-call analysis data
+  structuredData   Json?         @map("structured_data")   // VAPI structured outputs / Retell custom_analysis_data
+  analysisData     Json?         @map("analysis_data")     // Full analysis response from provider
+  callSuccessful   Boolean?      @map("call_successful")   // Whether call achieved its objective
   deletedAt        DateTime?     @map("deleted_at") @db.Timestamptz
   createdAt        DateTime      @default(now()) @map("created_at") @db.Timestamptz
 

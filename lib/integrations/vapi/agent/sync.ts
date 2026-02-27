@@ -8,6 +8,13 @@ import {
 } from "./config"
 import { processVapiResponse, processDeleteResponse } from "./response"
 import { syncVapiFunctionTools } from "@/lib/integrations/function_tools/vapi/api/sync"
+import {
+  createVapiStructuredOutput,
+  updateVapiStructuredOutput,
+  deleteVapiStructuredOutput,
+  buildVapiStructuredOutputSchema,
+} from "@/lib/integrations/vapi/structured-output"
+import type { PostCallAnalysisConfig } from "@/types/api.types"
 import { logger } from "@/lib/logger"
 
 const log = logger.child({ module: "VapiSync" })
@@ -162,8 +169,10 @@ export async function safeVapiSync(
     // - mapToVapi will then attach them via `model.toolIds`
     // ------------------------------------------------------------------------
     let agentForMapping: AIAgent = agent
+    let configUpdated = false
+    const configAny = (agent.config || {}) as any
+    
     if (operation !== "delete") {
-      const configAny = (agent.config || {}) as any
       const tools = configAny.tools as any[] | undefined
       const defaultServerUrl = configAny.tools_server_url as string | undefined
 
@@ -182,25 +191,104 @@ export async function safeVapiSync(
           JSON.stringify(synced.tools.map((t) => t?.external_tool_id || null))
 
         if (changed) {
-          const supabase = getSupabaseAdmin()
-          const nextConfig = { ...configAny, tools: synced.tools }
-
-          await supabase
-            .from("ai_agents")
-            .update({ config: nextConfig, updated_at: new Date().toISOString() })
-            .eq("id", agent.id)
-
-          agentForMapping = {
-            ...agent,
-            config: nextConfig,
-          } as AIAgent
-        } else {
-          agentForMapping = agent
+          configAny.tools = synced.tools
+          configUpdated = true
         }
       }
     }
 
+    // ------------------------------------------------------------------------
+    // Structured Outputs (Post-Call Analysis)
+    // - Create/update structured output on VAPI if post_call_analysis is enabled
+    // - Store external_structured_output_id in agent config for reference
+    // - Add structuredOutputIds to artifactPlan
+    // ------------------------------------------------------------------------
+    let structuredOutputId: string | undefined = configAny.external_structured_output_id
+    
+    if (operation !== "delete") {
+      const postCallAnalysis = configAny.post_call_analysis as PostCallAnalysisConfig | undefined
+      
+      if (postCallAnalysis?.enabled && postCallAnalysis.variables && postCallAnalysis.variables.length > 0) {
+        log.info("Processing structured output for post-call analysis")
+        
+        const schema = buildVapiStructuredOutputSchema(postCallAnalysis.variables)
+        // VAPI requires name to be 40 characters or less - just use agent name
+        const outputName = agent.name.slice(0, 40)
+        
+        if (structuredOutputId) {
+          // Update existing structured output
+          log.debug("Updating existing structured output", { id: structuredOutputId })
+          const updateResult = await updateVapiStructuredOutput(
+            structuredOutputId,
+            outputName,
+            schema,
+            keys.secretKey
+          )
+          
+          if (!updateResult.success) {
+            // If update fails (maybe deleted on VAPI side), create a new one
+            log.warn("Failed to update structured output, creating new one", { error: updateResult.error })
+            const createResult = await createVapiStructuredOutput(outputName, schema, keys.secretKey)
+            
+            if (createResult.success && createResult.data?.id) {
+              structuredOutputId = createResult.data.id
+              configAny.external_structured_output_id = structuredOutputId
+              configUpdated = true
+            } else {
+              log.error("Failed to create structured output", { error: createResult.error })
+            }
+          }
+        } else {
+          // Create new structured output
+          log.debug("Creating new structured output")
+          const createResult = await createVapiStructuredOutput(outputName, schema, keys.secretKey)
+          
+          if (createResult.success && createResult.data?.id) {
+            structuredOutputId = createResult.data.id
+            configAny.external_structured_output_id = structuredOutputId
+            configUpdated = true
+            log.info("Created structured output", { id: structuredOutputId })
+          } else {
+            log.error("Failed to create structured output", { error: createResult.error })
+          }
+        }
+      } else if (structuredOutputId && !postCallAnalysis?.enabled) {
+        // Post-call analysis was disabled, delete the structured output
+        log.info("Post-call analysis disabled, deleting structured output", { id: structuredOutputId })
+        const deleteResult = await deleteVapiStructuredOutput(structuredOutputId, keys.secretKey)
+        
+        if (deleteResult.success || deleteResult.error?.includes("404")) {
+          delete configAny.external_structured_output_id
+          structuredOutputId = undefined
+          configUpdated = true
+        }
+      }
+    }
+
+    // Persist config changes if any
+    if (configUpdated) {
+      const supabase = getSupabaseAdmin()
+      await supabase
+        .from("ai_agents")
+        .update({ config: configAny, updated_at: new Date().toISOString() })
+        .eq("id", agent.id)
+      
+      agentForMapping = {
+        ...agent,
+        config: configAny,
+      } as AIAgent
+    }
+
     const payload = mapToVapi(agentForMapping)
+    
+    // Add structured output ID to artifact plan if available
+    if (structuredOutputId) {
+      payload.artifactPlan = {
+        ...payload.artifactPlan,
+        structuredOutputIds: [structuredOutputId],
+      }
+      log.debug("Added structuredOutputId to payload", { id: structuredOutputId })
+    }
     log.debug("Mapped payload for VAPI", { name: payload.name, model: payload.model?.model })
     let response
     let result: VapiSyncResult
@@ -244,6 +332,13 @@ export async function safeVapiSync(
         return result
 
       case "delete":
+        // Delete structured output if exists
+        const existingStructuredOutputId = configAny.external_structured_output_id
+        if (existingStructuredOutputId) {
+          log.info("Deleting structured output", { id: existingStructuredOutputId })
+          await deleteVapiStructuredOutput(existingStructuredOutputId, keys.secretKey)
+        }
+        
         if (!agent.external_agent_id) {
           log.debug("No external_agent_id, nothing to delete")
           return { success: true } // Nothing to delete
