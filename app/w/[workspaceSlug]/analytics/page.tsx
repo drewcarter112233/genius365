@@ -26,6 +26,7 @@ import {
   TooltipProvider,
   TooltipTrigger,
 } from "@/components/ui/tooltip"
+import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs"
 import {
   Phone,
   Clock,
@@ -39,11 +40,14 @@ import {
   Meh,
   Frown,
   Loader2,
+  Database,
+  BarChart3,
 } from "lucide-react"
 import { cn } from "@/lib/utils"
 import { Skeleton } from "@/components/ui/skeleton"
 import { useWorkspaceAnalytics, formatDurationShort } from "@/lib/hooks/use-workspace-analytics"
 import { useToast } from "@/lib/hooks/use-toast"
+import { StructuredDataPanel } from "@/components/workspace/analytics/structured-data-panel"
 
 interface AnalyticsPageProps {}
 
@@ -82,6 +86,7 @@ export default function WorkspaceAnalyticsPage(props: AnalyticsPageProps) {
   const [dateRange, setDateRange] = useState("1") // Default to current day
   const [selectedAgent, setSelectedAgent] = useState("all")
   const [chartType, setChartType] = useState<"calls" | "duration" | "cost">("calls")
+  const [activeTab, setActiveTab] = useState<"overview" | "post-call-analysis">("overview")
 
   // Fetch real analytics data with filters
   // days: 0 means "all time" (no date filter)
@@ -95,6 +100,7 @@ export default function WorkspaceAnalyticsPage(props: AnalyticsPageProps) {
   const summary = useMemo(() => analyticsData?.summary ?? defaultSummary, [analyticsData])
   const agents = useMemo(() => analyticsData?.agents ?? [], [analyticsData])
   const trends = useMemo(() => analyticsData?.trends ?? defaultTrends, [analyticsData])
+  const postCallAnalysis = useMemo(() => analyticsData?.post_call_analysis ?? null, [analyticsData])
   
   // Filter agents for the performance table based on selected agent
   const filteredAgents = useMemo(() => {
@@ -828,6 +834,20 @@ export default function WorkspaceAnalyticsPage(props: AnalyticsPageProps) {
         </CardContent>
       </Card>
 
+      {/* Tabs for Overview and Post Call Analysis */}
+      <Tabs value={activeTab} onValueChange={(v) => setActiveTab(v as "overview" | "post-call-analysis")}>
+        <TabsList className="grid w-full max-w-md grid-cols-2 mb-6">
+          <TabsTrigger value="overview" className="flex items-center gap-2 py-2.5">
+            <BarChart3 className="w-4 h-4" />
+            Overview
+          </TabsTrigger>
+          <TabsTrigger value="post-call-analysis" className="flex items-center gap-2 py-2.5">
+            <Database className="w-4 h-4" />
+            Post Call Analysis
+          </TabsTrigger>
+        </TabsList>
+
+        <TabsContent value="overview" className="mt-0">
       {/* Analytics Content */}
       <div className="space-y-6">
         {/* Stats Cards */}
@@ -1297,6 +1317,15 @@ export default function WorkspaceAnalyticsPage(props: AnalyticsPageProps) {
           )}
         </CardContent>
       </Card>
+        </TabsContent>
+
+        <TabsContent value="post-call-analysis" className="mt-0">
+          <StructuredDataPanel 
+            data={postCallAnalysis} 
+            totalCalls={summary.total_calls} 
+          />
+        </TabsContent>
+      </Tabs>
     </div>
     </TooltipProvider>
   )

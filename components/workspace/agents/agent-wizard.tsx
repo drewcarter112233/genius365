@@ -68,6 +68,8 @@ import { STANDARD_CAMPAIGN_VARIABLES } from "@/types/database.types"
 import { FunctionToolEditor } from "./function-tool-editor"
 import { SystemPromptEditor } from "./system-prompt-editor"
 import { AgentCustomVariablesSection } from "./agent-custom-variables-section"
+import { PostCallAnalysisConfig, SentimentAnalysisConfig } from "./post-call-analysis-config"
+import type { PostCallAnalysisConfig as PostCallAnalysisConfigType } from "@/types/api.types"
 import { useActiveKnowledgeDocuments } from "@/lib/hooks/use-workspace-knowledge-base"
 import { useAvailablePhoneNumbers } from "@/lib/hooks/use-workspace-agents"
 import { useWorkspaceSettings, useWorkspaceCustomVariables } from "@/lib/hooks/use-workspace-settings"
@@ -124,6 +126,8 @@ interface WizardFormData {
   tools: FunctionTool[]
   // Agent-level custom variables
   agentCustomVariables: AgentCustomVariableDefinition[]
+  // Post-call analysis configuration (VAPI structured outputs / Retell post-call analysis)
+  postCallAnalysis: PostCallAnalysisConfigType
   // Calendar Settings (for calendar tools) - matches CalendarToolSettings
   calendarSettings: {
     slot_duration_minutes: number
@@ -263,6 +267,10 @@ export function AgentWizard({ onSubmit, isSubmitting, onCancel }: AgentWizardPro
     style: "friendly",
     tools: [],
     agentCustomVariables: [],
+    postCallAnalysis: {
+      enabled: false,
+      variables: [],
+    },
     calendarSettings: {
       slot_duration_minutes: 30,
       buffer_between_slots_minutes: 0,
@@ -656,6 +664,10 @@ export function AgentWizard({ onSubmit, isSubmitting, onCancel }: AgentWizardPro
         calendar_settings: hasCalendarTools ? formData.calendarSettings : undefined,
         // Include CRM webhook URL if provided
         crm_webhook_url: formData.crmWebhookUrl || undefined,
+        // Include post-call analysis configuration if enabled
+        post_call_analysis: formData.postCallAnalysis.enabled 
+          ? formData.postCallAnalysis 
+          : undefined,
       },
       agent_secret_api_key: [],
       agent_public_api_key: [],
@@ -1898,6 +1910,34 @@ export function AgentWizard({ onSubmit, isSubmitting, onCancel }: AgentWizardPro
             </CardContent>
           </Card>
 
+          {/* Sentiment Analysis Section (Separate Card) */}
+          <SentimentAnalysisConfig
+            config={formData.postCallAnalysis}
+            onChange={(config) => updateFormData("postCallAnalysis", config)}
+            compact
+          />
+
+          {/* Structured Output Section */}
+          <Card>
+            <CardHeader>
+              <CardTitle className="flex items-center gap-2">
+                <Sparkles className="w-5 h-5" />
+                Structured Output
+              </CardTitle>
+              <CardDescription>
+                Define custom data fields to extract from each call automatically.
+              </CardDescription>
+            </CardHeader>
+            <CardContent>
+              <PostCallAnalysisConfig
+                config={formData.postCallAnalysis}
+                onChange={(config) => updateFormData("postCallAnalysis", config)}
+                provider={formData.provider}
+                compact
+              />
+            </CardContent>
+          </Card>
+
           {/* Available Variables Section */}
           <Card>
             <CardHeader>
@@ -2130,6 +2170,14 @@ export function AgentWizard({ onSubmit, isSubmitting, onCancel }: AgentWizardPro
                     {formData.agentCustomVariables.length === 0
                       ? "None defined"
                       : `${formData.agentCustomVariables.length} defined`}
+                  </p>
+                </div>
+                <div>
+                  <p className="text-muted-foreground">Post-Call Analysis</p>
+                  <p className="font-medium">
+                    {formData.postCallAnalysis.enabled
+                      ? `${formData.postCallAnalysis.variables.length} field${formData.postCallAnalysis.variables.length !== 1 ? "s" : ""} to extract`
+                      : "Not configured"}
                   </p>
                 </div>
               </div>

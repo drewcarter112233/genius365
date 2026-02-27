@@ -1702,10 +1702,15 @@ export type FunctionToolType =
   | 'textEditor'
   // Data
   | 'query'
-  // Google
+  // Google Calendar (VAPI native)
   | 'googleCalendarCreateEvent'
   | 'googleCalendarCheckAvailability'
   | 'googleSheetsRowAppend'
+  // Google Calendar (Custom via MCP/Webhook)
+  | 'book_appointment'
+  | 'cancel_appointment'
+  | 'reschedule_appointment'
+  | 'check_availability'
   // Communication (VAPI)
   | 'slackSendMessage'
   | 'smsSend'
@@ -1947,10 +1952,15 @@ export const functionToolTypeSchema = z.enum([
   'textEditor',
   // Data
   'query',
-  // Google
+  // Google Calendar (VAPI native)
   'googleCalendarCreateEvent',
   'googleCalendarCheckAvailability',
   'googleSheetsRowAppend',
+  // Google Calendar (Custom via MCP/Webhook)
+  'book_appointment',
+  'cancel_appointment',
+  'reschedule_appointment',
+  'check_availability',
   // Communication (VAPI)
   'slackSendMessage',
   'smsSend',
@@ -2086,6 +2096,16 @@ export interface AgentConfig {
   }
   /** Telephony configuration (Vapi phone numbers) */
   telephony?: AgentTelephonyConfig
+  /** Post-call analysis configuration */
+  post_call_analysis?: {
+    enabled?: boolean
+    variables?: {
+      name: string
+      type: "string" | "number" | "boolean" | "email" | "phone"
+      description?: string
+      required?: boolean
+    }[]
+  }
 }
 
 // ============================================================================

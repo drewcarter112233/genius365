@@ -16,6 +16,7 @@ import { env } from "@/lib/env"
 import { getVapiVoices, getDefaultVoice, findVoiceById } from "@/lib/voice"
 import { generateCalendarSystemPromptContext, CALENDAR_TOOL_NAMES } from "@/lib/integrations/calendar/vapi-tools"
 import { generateCalcomSystemPromptContext, CALCOM_TOOL_NAMES } from "@/lib/integrations/calcom"
+import type { PostCallAnalysisVariable } from "@/types/api.types"
 
 // ============================================================================
 // DEFAULT VOICE (Using ElevenLabs)
@@ -192,6 +193,8 @@ export interface VapiAssistantPayload {
       assistantName?: string
       userName?: string
     }
+    /** IDs of structured outputs to use for post-call data extraction */
+    structuredOutputIds?: string[]
   }
   /** Enable call analysis (summary, sentiment, etc.) */
   analysisPlan?: {
@@ -200,10 +203,19 @@ export interface VapiAssistantPayload {
     }
     structuredDataPlan?: {
       enabled?: boolean
+      /** JSON Schema for structured data extraction including sentiment */
+      schema?: {
+        type: "object"
+        properties: Record<string, unknown>
+        required?: string[]
+      }
     }
     successEvaluationPlan?: {
       enabled?: boolean
+      rubric?: "NumericScale" | "PassFail" | "DescriptiveScale" | "Checklist" | "Matrix" | "CustomCriteria" | "Percentage"
     }
+    /** Minimum messages before analysis runs (prevents analysis on very short calls) */
+    minMessagesThreshold?: number
   }
 }
 
@@ -317,6 +329,65 @@ export {
   createEndCallTool,
   DEFAULT_END_CALL_TOOL,
 } from "@/lib/integrations/function_tools/vapi/tools/call-control/end-call"
+
+// ============================================================================
+// STRUCTURED DATA SCHEMA BUILDER
+// Builds JSON Schema for VAPI's analysisPlan.structuredDataPlan
+// ============================================================================
+
+function buildStructuredDataSchema(
+  variables: PostCallAnalysisVariable[]
+): { type: "object"; properties: Record<string, unknown>; required?: string[] } {
+  const properties: Record<string, unknown> = {}
+  const required: string[] = []
+
+  for (const variable of variables) {
+    // Map our variable types to JSON Schema types
+    let jsonType: string
+    switch (variable.type) {
+      case "boolean":
+        jsonType = "boolean"
+        break
+      case "number":
+        jsonType = "number"
+        break
+      default:
+        jsonType = "string"
+    }
+
+    const propertySchema: Record<string, unknown> = {
+      type: jsonType,
+      description: variable.description || `The ${variable.name} extracted from the call`,
+    }
+
+    // Add format/pattern for special types
+    if (variable.type === "email") {
+      propertySchema.format = "email"
+    } else if (variable.type === "phone") {
+      propertySchema.pattern = "^[+]?[0-9\\s\\-()]+$"
+    }
+
+    // For sentiment enum types, add valid options
+    if (variable.name === "overall_sentiment") {
+      propertySchema.enum = ["positive", "negative", "neutral"]
+    }
+    if (variable.name === "emotional_tone") {
+      propertySchema.enum = ["frustrated", "happy", "confused", "satisfied", "neutral", "angry", "calm", "anxious"]
+    }
+
+    properties[variable.name] = propertySchema
+
+    if (variable.required) {
+      required.push(variable.name)
+    }
+  }
+
+  return {
+    type: "object",
+    properties,
+    ...(required.length > 0 ? { required } : {}),
+  }
+}
 
 // ============================================================================
 // MAPPER: Internal Schema → VAPI
@@ -540,18 +611,87 @@ export function mapToVapi(agent: AIAgent): VapiAssistantPayload {
     },
   }
 
+  // Build analysisPlan based on post_call_analysis configuration
+  // This enables sentiment analysis, structured data extraction, and success evaluation
+  const postCallAnalysis = config.post_call_analysis as {
+    enabled?: boolean
+    variables?: PostCallAnalysisVariable[]
+  } | undefined
+
+  const hasPostCallAnalysisVariables = 
+    postCallAnalysis?.enabled && 
+    postCallAnalysis?.variables && 
+    postCallAnalysis.variables.length > 0
+
+  // Default sentiment schema - always included to ensure VAPI extracts sentiment
+  // This provides built-in sentiment analysis without requiring user configuration
+  // Based on VAPI AI assistant recommendations for reliable sentiment extraction
+  const defaultSentimentSchema = {
+    type: "object" as const,
+    properties: {
+      sentiment: {
+        type: "string",
+        enum: ["positive", "negative", "neutral"],
+        description: "Overall customer sentiment during the conversation based on tone and satisfaction",
+      },
+      sentiment_score: {
+        type: "number",
+        minimum: -1,
+        maximum: 1,
+        description: "Numerical sentiment score: -1 (very negative), 0 (neutral), 1 (very positive)",
+      },
+    },
+    required: ["sentiment", "sentiment_score"],
+  }
+
+  // Build the final schema - merge default sentiment with any custom variables
+  let structuredDataSchema: typeof defaultSentimentSchema | ReturnType<typeof buildStructuredDataSchema>
+  
+  if (hasPostCallAnalysisVariables) {
+    // Merge custom variables with default sentiment fields
+    const customSchema = buildStructuredDataSchema(postCallAnalysis!.variables!)
+    structuredDataSchema = {
+      type: "object" as const,
+      properties: {
+        ...defaultSentimentSchema.properties,
+        ...customSchema.properties,
+      },
+      required: [
+        ...defaultSentimentSchema.required,
+        ...(customSchema.required || []),
+      ],
+    }
+  } else {
+    // Use default sentiment schema only
+    structuredDataSchema = defaultSentimentSchema
+  }
+
   // Enable call analysis for summary, structured data, and success evaluation
+  // Note: VAPI API does not accept model property in analysisPlan (uses default model)
   payload.analysisPlan = {
     summaryPlan: {
       enabled: true,
     },
     structuredDataPlan: {
       enabled: true,
+      schema: structuredDataSchema,
     },
     successEvaluationPlan: {
       enabled: true,
+      rubric: "PassFail",
     },
+    // Minimum messages before analysis runs (prevents analysis on very short calls)
+    minMessagesThreshold: 3,
   }
+
+  // Log post-call analysis configuration for debugging
+  if (hasPostCallAnalysisVariables) {
+    console.log("[VapiMapper] Post-call analysis enabled with custom variables:", 
+      postCallAnalysis!.variables!.map(v => v.name).join(", "))
+  } else {
+    console.log("[VapiMapper] Using default sentiment schema (no custom variables configured)")
+  }
+  console.log("[VapiMapper] Structured data schema:", JSON.stringify(payload.analysisPlan.structuredDataPlan?.schema, null, 2))
 
   return payload
 }

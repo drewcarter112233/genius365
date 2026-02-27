@@ -33,8 +33,9 @@ import {
   Plus,
 } from "lucide-react"
 import type { AIAgent, FunctionTool, AgentDirection } from "@/types/database.types"
-import type { CreateWorkspaceAgentInput } from "@/types/api.types"
+import type { CreateWorkspaceAgentInput, PostCallAnalysisConfig as PostCallAnalysisConfigType } from "@/types/api.types"
 import type { CalendarToolSettings } from "./calendar-tool-config"
+import { PostCallAnalysisConfig, SentimentAnalysisConfig } from "./post-call-analysis-config"
 import Link from "next/link"
 import { useParams } from "next/navigation"
 import { useWorkspaceAssignedIntegration } from "@/lib/hooks/use-workspace-assigned-integration"
@@ -132,6 +133,12 @@ export function WorkspaceAgentForm({
     calendar_source: (initialData?.config as any)?.calendar_settings?.calendar_source || 'new' as 'new' | 'existing',
     existing_calendar_id: (initialData?.config as any)?.calendar_settings?.existing_calendar_id || undefined,
     existing_calendar_name: (initialData?.config as any)?.calendar_settings?.existing_calendar_name || undefined,
+  })
+
+  // Post-call analysis configuration (for structured outputs / post-call data extraction)
+  const [postCallAnalysis, setPostCallAnalysis] = useState<PostCallAnalysisConfigType>({
+    enabled: (initialData?.config as any)?.post_call_analysis?.enabled || false,
+    variables: (initialData?.config as any)?.post_call_analysis?.variables || [],
   })
 
   // Set workspace timezone as default when workspace data loads
@@ -381,6 +388,8 @@ export function WorkspaceAgentForm({
       tools: tools.length > 0 ? tools : undefined,
       // Include calendar settings if agent has calendar tools
       calendar_settings: hasCalendarTools ? calendarSettings : undefined,
+      // Include post-call analysis configuration if enabled
+      post_call_analysis: postCallAnalysis.enabled ? postCallAnalysis : undefined,
     }
     
     // DEBUG: Log completeConfig.tools
@@ -1452,6 +1461,23 @@ export function WorkspaceAgentForm({
           />
         </CardContent>
       </Card>
+
+      {/* Sentiment Analysis Configuration (Separate Card) */}
+      <SentimentAnalysisConfig
+        config={postCallAnalysis}
+        onChange={setPostCallAnalysis}
+        disabled={isSubmitting}
+      />
+
+      {/* Structured Output Configuration */}
+      <div className="mb-24">
+        <PostCallAnalysisConfig
+          config={postCallAnalysis}
+          onChange={setPostCallAnalysis}
+          provider={selectedProvider}
+          disabled={isSubmitting}
+        />
+      </div>
 
       {/* Fixed Action Buttons */}
       <div className="fixed-action-bar fixed bottom-0 left-0 right-0 z-40 px-4 sm:px-6 py-4 bg-background/95 backdrop-blur-sm border-t shadow-lg lg:left-64">

@@ -135,7 +135,17 @@ interface VapiWebhookPayload {
       summary?: string
       structuredData?: Record<string, unknown>
       successEvaluation?: string
+      /** Built-in sentiment analysis from VAPI (no configuration needed) */
+      sentiment?: string | {
+        overall?: string
+        score?: number
+      }
     }
+    // ARTIFACTS - Structured outputs from post-call analysis (new VAPI feature)
+    artifacts?: Array<{
+      structuredOutputId?: string
+      result?: Record<string, unknown>
+    }>
     call: {
       id: string
       orgId: string
@@ -553,9 +563,27 @@ async function handleEndOfCallReport(
 
   // Extract from message - note: cost/costBreakdown are at MESSAGE level, not inside call!
   const message = payload.message
-  const { call, artifact, analysis } = message
+  const { call, artifact, analysis, artifacts } = message
   const messageCost = (message as any).cost as number | undefined
   const messageCostBreakdown = (message as any).costBreakdown as object | undefined
+
+  // Extract structured output data from multiple possible locations:
+  // 1. artifacts array - for structured outputs created via /structured-output API
+  // 2. analysis.structuredData - for inline structured data from analysisPlan
+  const structuredOutputFromArtifacts = artifacts?.find((a) => a.result)?.result || null
+  const structuredOutputFromAnalysis = analysis?.structuredData || null
+  const structuredOutputData = structuredOutputFromArtifacts || structuredOutputFromAnalysis
+  
+  // Determine call success from successEvaluation
+  const callSuccessful = analysis?.successEvaluation?.toLowerCase() === "true" ||
+    analysis?.successEvaluation?.toLowerCase() === "success" ||
+    analysis?.successEvaluation?.toLowerCase() === "successful"
+    ? true
+    : analysis?.successEvaluation?.toLowerCase() === "false" ||
+      analysis?.successEvaluation?.toLowerCase() === "fail" ||
+      analysis?.successEvaluation?.toLowerCase() === "failed"
+    ? false
+    : null
 
   if (!call?.id) {
     console.error("[VAPI Webhook] No call ID")
@@ -595,7 +623,40 @@ async function handleEndOfCallReport(
     hasAnalysis: !!analysis,
     analysisSummary: analysis?.summary || "NOT PRESENT",
     hasStructuredData: !!analysis?.structuredData,
+    structuredDataContent: analysis?.structuredData ? JSON.stringify(analysis.structuredData) : "NOT PRESENT",
     successEvaluation: analysis?.successEvaluation || "NOT PRESENT",
+    // Built-in sentiment from VAPI's analysisPlan (no custom config needed)
+    builtInSentiment: analysis?.sentiment || "NOT PRESENT",
+  })
+
+  // Extract VAPI's built-in sentiment from analysis.sentiment
+  // This works automatically without any custom sentiment variables configured
+  let builtInSentiment: string | null = null
+  if (analysis?.sentiment) {
+    if (typeof analysis.sentiment === "string") {
+      builtInSentiment = analysis.sentiment.toLowerCase()
+    } else if (typeof analysis.sentiment === "object" && analysis.sentiment.overall) {
+      builtInSentiment = analysis.sentiment.overall.toLowerCase()
+    }
+  }
+
+  // Log sentiment data extraction for debugging
+  // Check both "sentiment" (default schema) and "overall_sentiment" (custom schema) fields
+  const structuredDataSentiment = structuredOutputData ? {
+    sentiment: (structuredOutputData as Record<string, unknown>)?.sentiment, // Default schema field
+    sentiment_score: (structuredOutputData as Record<string, unknown>)?.sentiment_score,
+    overall_sentiment: (structuredOutputData as Record<string, unknown>)?.overall_sentiment, // Custom schema field
+    customer_satisfaction: (structuredOutputData as Record<string, unknown>)?.customer_satisfaction,
+    emotional_tone: (structuredOutputData as Record<string, unknown>)?.emotional_tone,
+    issue_resolved: (structuredOutputData as Record<string, unknown>)?.issue_resolved,
+    escalation_needed: (structuredOutputData as Record<string, unknown>)?.escalation_needed,
+  } : null
+  
+  console.log("[VAPI Webhook] Sentiment sources:", {
+    builtInSentiment: builtInSentiment || "NOT PRESENT",
+    structuredDataSentiment: structuredDataSentiment?.sentiment || "NOT PRESENT",
+    structuredDataOverallSentiment: structuredDataSentiment?.overall_sentiment || "NOT PRESENT",
+    callSentiment: call.sentiment?.overall || "NOT PRESENT",
   })
 
   // Log customer/phone data
@@ -701,8 +762,14 @@ async function handleEndOfCallReport(
     // Extract summary from message.analysis (VAPI's actual structure!)
     const summary = analysis?.summary || null
 
-    // Extract sentiment
-    const sentiment = call.sentiment?.overall || null
+    // Extract sentiment - priority order:
+    // 1. Custom structured data (overall_sentiment from user-defined variables)
+    // 2. Default structured data (sentiment from default schema)
+    // 3. VAPI's built-in sentiment (from analysisPlan.sentiment field)
+    // 4. Legacy call.sentiment field
+    const structuredOverallSentiment = (structuredOutputData as Record<string, unknown>)?.overall_sentiment as string | undefined
+    const structuredDefaultSentiment = (structuredOutputData as Record<string, unknown>)?.sentiment as string | undefined
+    const sentiment = structuredOverallSentiment || structuredDefaultSentiment || builtInSentiment || call.sentiment?.overall || null
 
     const { data: newConversation, error: createError } = await supabase
       .from("conversations")
@@ -722,6 +789,14 @@ async function handleEndOfCallReport(
         phone_number: call.customer?.number || null,
         caller_name: call.customer?.name || null, // VAPI uses customer.name, not caller_name
         total_cost: messageCost || 0, // Use message.cost (at message level, not call level)
+        // Post-call analysis data (new columns)
+        structured_data: structuredOutputData,
+        analysis_data: analysis ? {
+          summary: analysis.summary,
+          structured_data: analysis.structuredData,
+          success_evaluation: analysis.successEvaluation,
+        } : null,
+        call_successful: callSuccessful,
         metadata: {
           provider: "vapi",
           call_type: call.type,
@@ -759,8 +834,8 @@ async function handleEndOfCallReport(
       console.log(`[VAPI Webhook] Transcript length: ${transcript?.length || 0} chars`)
       console.log(`[VAPI Webhook] Summary: ${summary || "NOT PROVIDED"}`)
       console.log(`[VAPI Webhook] Sentiment: ${sentiment || "NOT PROVIDED"}`)
-      // Note: Algolia indexing will happen AFTER billing is processed (below)
-      // This ensures the cost is calculated before indexing
+      console.log(`[VAPI Webhook] Structured Output Data: ${structuredOutputData ? JSON.stringify(structuredOutputData) : "NOT PROVIDED"}`)
+      console.log(`[VAPI Webhook] Call Successful: ${callSuccessful !== null ? callSuccessful : "NOT EVALUATED"}`)
     }
   }
 
@@ -841,8 +916,14 @@ async function handleEndOfCallReport(
   // Extract summary from message.analysis (VAPI's actual structure!)
   const summary = analysis?.summary || null
 
-  // Extract sentiment
-  const sentiment = call.sentiment?.overall || null
+  // Extract sentiment - priority order:
+  // 1. Custom structured data (overall_sentiment from user-defined variables)
+  // 2. Default structured data (sentiment from default schema)
+  // 3. VAPI's built-in sentiment (from analysisPlan.sentiment field)
+  // 4. Legacy call.sentiment field
+  const structuredOverallSentiment = (structuredOutputData as Record<string, unknown>)?.overall_sentiment as string | undefined
+  const structuredDefaultSentiment = (structuredOutputData as Record<string, unknown>)?.sentiment as string | undefined
+  const sentiment = structuredOverallSentiment || structuredDefaultSentiment || builtInSentiment || call.sentiment?.overall || null
 
   const { data: updatedConversation, error: updateError } = await supabase
     .from("conversations")
@@ -857,6 +938,14 @@ async function handleEndOfCallReport(
       total_cost: messageCost || conversationData.total_cost, // Use message.cost (at message level, not call level)
       summary: summary || conversationData.summary,
       sentiment: sentiment || conversationData.sentiment,
+      // Post-call analysis data (new columns)
+      structured_data: structuredOutputData || conversationData.structured_data,
+      analysis_data: analysis ? {
+        summary: analysis.summary,
+        structured_data: analysis.structuredData,
+        success_evaluation: analysis.successEvaluation,
+      } : conversationData.analysis_data,
+      call_successful: callSuccessful ?? conversationData.call_successful,
       metadata: {
         ...((conversationData.metadata as object) || {}),
         call_type: call.type,
@@ -886,6 +975,8 @@ async function handleEndOfCallReport(
   console.log(`[VAPI Webhook] Transcript length: ${transcript?.length || 0} chars`)
   console.log(`[VAPI Webhook] Summary: ${summary || "NOT PROVIDED"}`)
   console.log(`[VAPI Webhook] Sentiment: ${sentiment || "NOT PROVIDED"}`)
+  console.log(`[VAPI Webhook] Structured Output Data: ${structuredOutputData ? JSON.stringify(structuredOutputData) : "NOT PROVIDED"}`)
+  console.log(`[VAPI Webhook] Call Successful: ${callSuccessful !== null ? callSuccessful : "NOT EVALUATED"}`)
 
   // Get actual workspace info for billing and indexing
   const actualConversationWorkspaceId = conversationData.workspace?.id || conversationData.workspace_id || workspaceId

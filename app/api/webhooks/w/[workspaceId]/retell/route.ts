@@ -382,35 +382,61 @@ async function handleCallAnalyzed(payload: RetellCallEvent, workspaceId: string)
     return
   }
 
-  // Map sentiment
+  // Extract custom analysis data (structured outputs from post_call_analysis_data config)
+  const customAnalysisData = call.call_analysis.custom_analysis_data || null
+
+  // Map sentiment - prefer custom analysis sentiment over Retell's default
   const sentimentMap: Record<string, string> = {
     Positive: "positive",
     Negative: "negative",
     Neutral: "neutral",
     Unknown: "neutral",
+    positive: "positive",
+    negative: "negative",
+    neutral: "neutral",
   }
-  const sentiment = call.call_analysis.user_sentiment
+  const customSentiment = (customAnalysisData as Record<string, unknown>)?.overall_sentiment as string | undefined
+  const retellSentiment = call.call_analysis.user_sentiment
     ? sentimentMap[call.call_analysis.user_sentiment] || "neutral"
     : null
+  const sentiment = customSentiment 
+    ? sentimentMap[customSentiment] || customSentiment 
+    : retellSentiment
 
-  // Update conversation with analysis
+  // Build full analysis data object
+  const analysisData = {
+    call_summary: call.call_analysis.call_summary,
+    call_successful: call.call_analysis.call_successful,
+    user_sentiment: call.call_analysis.user_sentiment,
+    in_voicemail: call.call_analysis.in_voicemail,
+    custom_analysis_data: customAnalysisData,
+  }
+
+  // Update conversation with analysis in new dedicated columns
   await prisma.conversation.update({
     where: { id: conversation.id },
     data: {
       summary: call.call_analysis.call_summary || conversation.summary,
       sentiment: sentiment,
+      // New post-call analysis columns
+      structuredData: customAnalysisData != null ? (customAnalysisData as Prisma.InputJsonValue) : Prisma.DbNull,
+      analysisData: analysisData as Prisma.InputJsonValue,
+      callSuccessful: call.call_analysis.call_successful ?? null,
+      // Keep metadata for backwards compatibility
       metadata: {
         ...(conversation.metadata as object || {}),
         retell_analysis: {
           call_successful: call.call_analysis.call_successful,
           in_voicemail: call.call_analysis.in_voicemail,
-          custom_data: call.call_analysis.custom_analysis_data as Prisma.InputJsonValue | undefined,
+          custom_data: customAnalysisData as Prisma.InputJsonValue | undefined,
         },
       } as Prisma.InputJsonValue,
     },
   })
 
   console.log(`[Retell Webhook] Updated conversation ${conversation.id} with analysis`)
+  console.log(`[Retell Webhook] Call Successful: ${call.call_analysis.call_successful ?? "NOT EVALUATED"}`)
+  console.log(`[Retell Webhook] Custom Analysis Data: ${customAnalysisData ? JSON.stringify(customAnalysisData) : "NOT PROVIDED"}`)
 }
 
 async function handleFunctionCall(
