@@ -284,8 +284,65 @@ export async function POST(request: NextRequest, { params }: RouteContext) {
       })
     }
 
+    // ============================================================================
+    // SYNC TO INSPRA
+    // ============================================================================
+    if (targetProvider === "inspra") {
+      const inspraIntegration = await prisma!.partnerIntegration.findFirst({
+        where: {
+          partnerId,
+          provider: "inspra",
+          isActive: true,
+        },
+      })
+
+      if (!inspraIntegration) {
+        return NextResponse.json(
+          { error: "No active Inspra integration found. Please configure Inspra API keys first." },
+          { status: 400 }
+        )
+      }
+
+      const apiKeys = inspraIntegration.apiKeys as { default_secret_key?: string }
+      if (!apiKeys?.default_secret_key) {
+        return NextResponse.json(
+          { error: "Inspra API key not configured" },
+          { status: 400 }
+        )
+      }
+
+      const phoneE164 = phoneNumber.phoneNumberE164 || phoneNumber.phoneNumber
+
+      const updatedPhoneNumber = await prisma!.phoneNumber.update({
+        where: { id },
+        data: {
+          externalId: phoneE164,
+          provider: "inspra",
+          config: {
+            ...(phoneNumber.config as object || {}),
+            inspraCli: phoneE164,
+            syncedAt: new Date().toISOString(),
+            syncError: null,
+          },
+        },
+      })
+
+      logger.info(`Phone number ${id} synced to Inspra as CLI: ${phoneE164}`)
+
+      return NextResponse.json({
+        data: {
+          phoneNumberId: id,
+          provider: "inspra",
+          externalId: phoneE164,
+          cli: phoneE164,
+          status: "created",
+          phoneNumber: updatedPhoneNumber,
+        },
+      })
+    }
+
     return NextResponse.json(
-      { error: "Invalid provider. Use 'vapi' or 'retell'" },
+      { error: "Invalid provider. Use 'vapi', 'retell', or 'inspra'" },
       { status: 400 }
     )
   } catch (error) {
@@ -474,6 +531,35 @@ export async function DELETE(request: NextRequest, { params }: RouteContext) {
         data: {
           phoneNumberId: id,
           previousProvider: "retell",
+          status: "unsynced",
+        },
+      })
+    }
+
+    // ============================================================================
+    // UNSYNC FROM INSPRA
+    // ============================================================================
+    if (currentProvider === "inspra") {
+      await prisma!.phoneNumber.update({
+        where: { id },
+        data: {
+          externalId: null,
+          provider: "sip",
+          config: {
+            ...(phoneNumber.config as object || {}),
+            inspraCli: null,
+            syncedAt: null,
+            unsyncedAt: new Date().toISOString(),
+          },
+        },
+      })
+
+      logger.info(`Phone number ${id} unsynced from Inspra`)
+
+      return NextResponse.json({
+        data: {
+          phoneNumberId: id,
+          previousProvider: "inspra",
           status: "unsynced",
         },
       })
@@ -788,6 +874,77 @@ export async function PATCH(request: NextRequest, { params }: RouteContext) {
           provider: "retell",
           agentId,
           direction,
+          status: agentId ? "assigned" : "unassigned",
+          phoneNumber: updatedPhoneNumber,
+        },
+      })
+    }
+
+    // ============================================================================
+    // ASSIGN TO INSPRA AGENT
+    // ============================================================================
+    if (currentProvider === "inspra") {
+      if (agentId) {
+        const agent = await prisma!.aiAgent.findFirst({
+          where: {
+            id: agentId,
+            deletedAt: null,
+          },
+        })
+
+        if (!agent) {
+          return NextResponse.json({ error: "Agent not found" }, { status: 404 })
+        }
+
+        if (!agent.externalAgentId) {
+          return NextResponse.json(
+            { error: "Agent must be synced to Inspra first" },
+            { status: 400 }
+          )
+        }
+
+        if (agent.provider !== "inspra") {
+          return NextResponse.json(
+            { error: "Cannot assign Inspra phone number to a non-Inspra agent" },
+            { status: 400 }
+          )
+        }
+      }
+
+      const updatedPhoneNumber = await prisma!.phoneNumber.update({
+        where: { id },
+        data: {
+          assignedAgentId: agentId,
+          status: agentId ? "assigned" : "available",
+          assignedAt: agentId ? new Date() : null,
+        },
+      })
+
+      if (agentId) {
+        await prisma!.aiAgent.update({
+          where: { id: agentId },
+          data: {
+            assignedPhoneNumberId: id,
+            externalPhoneNumber: phoneNumber.phoneNumber,
+          },
+        })
+      } else if (phoneNumber.assignedAgentId) {
+        await prisma!.aiAgent.update({
+          where: { id: phoneNumber.assignedAgentId },
+          data: {
+            assignedPhoneNumberId: null,
+            externalPhoneNumber: null,
+          },
+        })
+      }
+
+      logger.info(`Phone number ${id} ${agentId ? 'assigned to' : 'unassigned from'} Inspra agent ${agentId || phoneNumber.assignedAgentId}`)
+
+      return NextResponse.json({
+        data: {
+          phoneNumberId: id,
+          provider: "inspra",
+          agentId,
           status: agentId ? "assigned" : "unassigned",
           phoneNumber: updatedPhoneNumber,
         },

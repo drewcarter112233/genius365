@@ -214,7 +214,7 @@ export function PhoneNumberDialog({ open, onOpenChange, phoneNumberId }: PhoneNu
                   <Label htmlFor="provider">Provider</Label>
                   <Select
                     value={provider}
-                    onValueChange={(value) => setValue("provider", value as "sip" | "vapi" | "retell" | "twilio")}
+                    onValueChange={(value) => setValue("provider", value as "sip" | "vapi" | "retell" | "twilio" | "inspra")}
                   >
                     <SelectTrigger>
                       <SelectValue placeholder="Select provider" />
@@ -223,6 +223,7 @@ export function PhoneNumberDialog({ open, onOpenChange, phoneNumberId }: PhoneNu
                       <SelectItem value="sip">SIP (BYO)</SelectItem>
                       <SelectItem value="vapi">Vapi</SelectItem>
                       <SelectItem value="retell">Retell</SelectItem>
+                      <SelectItem value="inspra">Inspra</SelectItem>
                       <SelectItem value="twilio">Twilio</SelectItem>
                     </SelectContent>
                   </Select>

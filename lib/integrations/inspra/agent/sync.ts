@@ -6,6 +6,14 @@
  * - CREATE: mapToInspra → createInspraAgent → processResponse
  * - UPDATE: mapToInspraUpdate → updateInspraAgent → processResponse
  * - DELETE: deleteInspraAgent → processDeleteResponse
+ *
+ * IMPORTANT: Inspra has NO deploy API. After creating or updating an agent
+ * via the API, the agent must be manually "deployed" from Inspra's dashboard
+ * (clicking the Deploy button). Without deployment, the agent's config is
+ * saved but calls will ring without AI voice.
+ *
+ * The sync marks agents as `needs_deploy: true` in config so the UI can
+ * prompt users to deploy from Inspra's dashboard.
  */
 
 import { createClient } from "@supabase/supabase-js"
@@ -116,6 +124,36 @@ async function getInspraApiKeyForAgent(
 }
 
 // ============================================================================
+// DEPLOY STATUS HELPER
+// ============================================================================
+
+async function markNeedsDeploy(agentId: string): Promise<void> {
+  try {
+    const supabase = getSupabaseAdmin()
+    const { data: agent } = await supabase
+      .from("ai_agents")
+      .select("config")
+      .eq("id", agentId)
+      .single()
+
+    const currentConfig = (agent?.config || {}) as Record<string, unknown>
+    await supabase
+      .from("ai_agents")
+      .update({
+        config: {
+          ...currentConfig,
+          inspra_needs_deploy: true,
+          inspra_deploy_reminded_at: new Date().toISOString(),
+        },
+        updated_at: new Date().toISOString(),
+      })
+      .eq("id", agentId)
+  } catch {
+    // Best effort — don't fail the sync
+  }
+}
+
+// ============================================================================
 // SAFE INSPRA SYNC
 // ============================================================================
 
@@ -172,11 +210,16 @@ export async function safeInspraSync(
         })
         const response = await createInspraAgent(payload, apiKey)
         const result = await processInspraResponse(response, agent.id)
-        log.info("Create result", {
-          success: result.success,
-          error: result.error,
-          externalId: result.agent?.external_agent_id,
-        })
+
+        if (result.success) {
+          // Mark that the agent needs manual deployment from Inspra's dashboard.
+          // Inspra has no deploy API — the Deploy button in their dashboard
+          // must be clicked for the AI to attach to calls.
+          await markNeedsDeploy(agent.id)
+          log.info("Agent created on Inspra — NEEDS MANUAL DEPLOY from Inspra dashboard", {
+            externalId: result.agent?.external_agent_id,
+          })
+        }
         return result
       }
 
@@ -186,11 +229,10 @@ export async function safeInspraSync(
           const payload = mapToInspra(agent)
           const response = await createInspraAgent(payload, apiKey)
           const result = await processInspraResponse(response, agent.id)
-          log.info("Create (from update) result", {
-            success: result.success,
-            error: result.error,
-            externalId: result.agent?.external_agent_id,
-          })
+          if (result.success) {
+            await markNeedsDeploy(agent.id)
+            log.info("Agent created — NEEDS MANUAL DEPLOY from Inspra dashboard")
+          }
           return result
         }
 
@@ -208,24 +250,21 @@ export async function safeInspraSync(
           log.info("Update failed, creating new agent on Inspra instead")
           const createPayload = mapToInspra(agent)
           const createResponse = await createInspraAgent(createPayload, apiKey)
-          const result = await processInspraResponse(
-            createResponse,
-            agent.id
-          )
-          log.info("Create (fallback) result", {
-            success: result.success,
-            error: result.error,
-            externalId: result.agent?.external_agent_id,
-          })
+          const result = await processInspraResponse(createResponse, agent.id)
+          if (result.success) {
+            await markNeedsDeploy(agent.id)
+            log.info("Agent re-created — NEEDS MANUAL DEPLOY from Inspra dashboard")
+          }
           return result
         }
 
+        // PATCH update succeeded. If agent was already deployed,
+        // Inspra may require re-deploy from dashboard for changes to take effect.
         const result = await processInspraResponse(response, agent.id)
-        log.info("Update result", {
-          success: result.success,
-          error: result.error,
-          externalId: result.agent?.external_agent_id,
-        })
+        if (result.success) {
+          await markNeedsDeploy(agent.id)
+          log.info("Agent updated — may need re-deploy from Inspra dashboard for changes to take effect")
+        }
         return result
       }
 

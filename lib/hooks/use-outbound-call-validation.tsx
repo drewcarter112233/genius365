@@ -102,9 +102,12 @@ export function useOutboundCallValidation(agent: AIAgent): OutboundCallValidatio
   const hasInspraSharedPhone = agent.provider === "inspra" && integrationConfig?.has_shared_outbound_phone
 
   if (!hasAgentPhone && !hasInspraSharedPhone) {
-    const solution = agent.provider === "inspra"
-      ? "Set a shared outbound phone number in the Inspra integration settings (Org > Integrations), or assign an Inspra phone number to this agent."
-      : "Assign a phone number to this agent in the agent configuration."
+    let solution: string
+    if (agent.provider === "inspra") {
+      solution = "Sync a phone number to Inspra in Org > Telephony and assign it to this agent, or set a shared outbound phone number in the Inspra integration settings (Org > Integrations)."
+    } else {
+      solution = "Assign a phone number to this agent in the agent configuration."
+    }
 
     return {
       canCall: false,

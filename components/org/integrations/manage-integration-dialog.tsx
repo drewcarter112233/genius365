@@ -16,7 +16,7 @@ import { Switch } from "@/components/ui/switch"
 import { Badge } from "@/components/ui/badge"
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs"
 import { ScrollArea } from "@/components/ui/scroll-area"
-import { Loader2, Key, Globe, Eye, EyeOff, Building2, Star, Phone } from "lucide-react"
+import { Loader2, Key, Globe, Eye, EyeOff, Building2, Star } from "lucide-react"
 import {
   usePartnerIntegration,
   useUpdatePartnerIntegration,
@@ -56,9 +56,6 @@ export function ManageIntegrationDialog({ open, onOpenChange, integration }: Man
   const [algoliaSearchKey, setAlgoliaSearchKey] = useState("")
   const [algoliaIndex, setAlgoliaIndex] = useState("")
 
-  // Inspra-specific fields
-  const [inspraOutboundPhone, setInspraOutboundPhone] = useState("")
-
   // Reset form when integration changes
   useEffect(() => {
     if (integration) {
@@ -76,11 +73,6 @@ export function ManageIntegrationDialog({ open, onOpenChange, integration }: Man
         setAlgoliaSearchKey("")
       }
 
-      // Inspra config
-      if (integration.provider === "inspra" && integration.config) {
-        const config = integration.config as any
-        setInspraOutboundPhone(config.shared_outbound_phone_number || "")
-      }
     }
   }, [integration])
 
@@ -126,10 +118,6 @@ export function ManageIntegrationDialog({ open, onOpenChange, integration }: Man
       } else if (integration.provider === "inspra") {
         if (secretKey) {
           payload.default_secret_key = secretKey
-        }
-        payload.config = {
-          ...(integration.config as Record<string, unknown> || {}),
-          shared_outbound_phone_number: inspraOutboundPhone.trim() || undefined,
         }
       } else {
         if (secretKey) {
@@ -324,26 +312,9 @@ export function ManageIntegrationDialog({ open, onOpenChange, integration }: Man
                     {integration.has_default_secret_key && (
                       <p className="text-xs text-green-600">✓ API key configured</p>
                     )}
-                  </div>
-
-                  <div className="space-y-2">
-                    <Label htmlFor="edit-inspra-outbound-phone" className="flex items-center gap-2">
-                      <Phone className="h-4 w-4" />
-                      Outbound Phone Number (CLI)
-                    </Label>
-                    <Input
-                      id="edit-inspra-outbound-phone"
-                      placeholder="+61400000000"
-                      value={inspraOutboundPhone}
-                      onChange={(e) => setInspraOutboundPhone(e.target.value)}
-                    />
-                    {inspraOutboundPhone ? (
-                      <p className="text-xs text-green-600">✓ Outbound phone configured</p>
-                    ) : (
-                      <p className="text-xs text-amber-600">
-                        Required for outbound calls. Enter the phone number registered in your Inspra account (E.164 format).
-                      </p>
-                    )}
+                    <p className="text-xs text-muted-foreground">
+                      Manage outbound phone numbers in Org &gt; Telephony. Sync numbers to Inspra and assign them to agents.
+                    </p>
                   </div>
                 </>
               ) : (

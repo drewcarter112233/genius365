@@ -510,6 +510,12 @@ export default function OrgTelephonyPage() {
                                   <CloudUpload className="h-4 w-4 mr-2 text-purple-600" />
                                   Sync to Retell
                                 </DropdownMenuItem>
+                                <DropdownMenuItem 
+                                  onClick={() => syncPhoneNumber.mutate({ id: number.id, provider: "inspra" })}
+                                >
+                                  <CloudUpload className="h-4 w-4 mr-2 text-green-600" />
+                                  Sync to Inspra
+                                </DropdownMenuItem>
                               </DropdownMenuContent>
                             </DropdownMenu>
                           )}

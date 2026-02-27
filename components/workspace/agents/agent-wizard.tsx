@@ -631,8 +631,12 @@ export function AgentWizard({ onSubmit, isSubmitting, onCancel }: AgentWizardPro
       assigned_phone_number_id: formData.enablePhoneNumber ? formData.phoneNumberId : undefined,
       config: {
         system_prompt: formData.systemPrompt,
-        // For OUTBOUND agents, don't send first_message so the agent waits for recipient to speak first
-        first_message: formData.agentDirection === "outbound" ? undefined : formData.greeting,
+        // Inspra OUTBOUND agents MUST have firstSay (the AI's opening line when call connects).
+        // VAPI/Retell outbound agents wait for the recipient to speak first.
+        first_message:
+          formData.agentDirection === "outbound" && formData.provider !== "inspra"
+            ? undefined
+            : formData.greeting,
         voice_id: formData.voice,
         // Include function tools if any are configured
         tools,

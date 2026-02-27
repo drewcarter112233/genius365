@@ -405,13 +405,13 @@ export function useUnsyncSipTrunk() {
 // =============================================================================
 
 /**
- * Hook to sync a phone number to a provider (VAPI or Retell)
+ * Hook to sync a phone number to a provider (VAPI, Retell, or Inspra)
  */
 export function useSyncPhoneNumber() {
   const queryClient = useQueryClient()
 
   return useMutation({
-    mutationFn: async ({ id, provider = "vapi" }: { id: string; provider?: "vapi" | "retell" }) => {
+    mutationFn: async ({ id, provider = "vapi" }: { id: string; provider?: "vapi" | "retell" | "inspra" }) => {
       const response = await fetch(`/api/partner/telephony/phone-numbers/${id}/sync?provider=${provider}`, {
         method: "POST",
       })

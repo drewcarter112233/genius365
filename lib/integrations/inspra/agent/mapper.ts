@@ -100,7 +100,7 @@ function mapFunctionToolsToInspra(
 // WEBHOOK URL GENERATION
 // ============================================================================
 
-function getWebhookUrl(workspaceId: string | null | undefined): string {
+function getPublicBaseUrl(): string {
   let baseUrl = (env.appUrl || "https://genius365.vercel.app").replace(
     /\/$/,
     ""
@@ -109,9 +109,28 @@ function getWebhookUrl(workspaceId: string | null | undefined): string {
     baseUrl = `https://${baseUrl}`
   }
 
-  return workspaceId
+  const isLocalhost =
+    baseUrl.includes("localhost") || baseUrl.includes("127.0.0.1")
+
+  if (isLocalhost) {
+    console.warn(
+      "[InspraMapper] WARNING: Webhook URL points to localhost which is not reachable by Inspra. " +
+      "Set NEXT_PUBLIC_APP_URL to your public URL (e.g. ngrok tunnel) or deployed domain."
+    )
+  }
+
+  return baseUrl
+}
+
+function getWebhookUrl(workspaceId: string | null | undefined): string {
+  const baseUrl = getPublicBaseUrl()
+
+  const url = workspaceId
     ? `${baseUrl}/api/webhooks/w/${workspaceId}/inspra`
     : `${baseUrl}/api/webhooks/inspra`
+
+  console.log("[InspraMapper] Generated webhook URL:", url)
+  return url
 }
 
 // ============================================================================
@@ -126,11 +145,27 @@ export function mapToInspra(agent: AIAgent): InspraAgentCreate {
     ? [{ title: "ngrok-skip-browser-warning", answer: "true", isTrue: true }]
     : []
 
+  const firstSay = config.first_message || ""
+  if (!firstSay) {
+    console.warn(
+      `[InspraMapper] Agent "${agent.name}" has no first_message. ` +
+      "The AI will not speak first when the call connects. " +
+      "Set a first_message in the agent config for better UX."
+    )
+  }
+
+  const prompt = config.system_prompt || ""
+  if (!prompt) {
+    console.warn(
+      `[InspraMapper] Agent "${agent.name}" has no system_prompt configured.`
+    )
+  }
+
   const payload: InspraAgentCreate = {
     agentName: agent.name,
     agentCallType: mapDirectionToInspra(agent.agent_direction),
-    prompt: config.system_prompt || "",
-    firstSay: config.first_message || "",
+    prompt,
+    firstSay,
     llmModel: mapModelToInspra(
       agent.model_provider,
       config.model_settings?.model
@@ -140,8 +175,9 @@ export function mapToInspra(agent: AIAgent): InspraAgentCreate {
     functions: mapFunctionToolsToInspra(config.tools),
     webhooks: [
       {
-        type: "call_event",
+        type: "httpRequest",
         url: webhookUrl,
+        isGetTab: false,
         listHeaders: webhookHeaders.length > 0 ? webhookHeaders : undefined,
       },
     ],
@@ -174,8 +210,9 @@ export function mapToInspraUpdate(agent: AIAgent): InspraAgentUpdate {
     functions: mapFunctionToolsToInspra(config.tools),
     webhooks: [
       {
-        type: "call_event",
+        type: "httpRequest",
         url: webhookUrl,
+        isGetTab: false,
         listHeaders: webhookHeaders.length > 0 ? webhookHeaders : undefined,
       },
     ],

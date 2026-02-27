@@ -73,7 +73,7 @@ interface WorkspaceAgentFormProps {
 const formSchema = z.object({
   name: z.string().min(1, "Name is required").max(40, "Agent name must be 40 characters or less"),
   description: z.string().optional(),
-  provider: z.enum(["vapi", "retell"] as const),
+  provider: z.enum(["vapi", "retell", "inspra"] as const),
   voice_provider: z
     .enum(["elevenlabs", "deepgram", "azure", "openai", "cartesia"] as const)
     .optional(),
@@ -1260,14 +1260,26 @@ export function WorkspaceAgentForm({
             />
           </div>
           
-          {/* First Message - Only show for inbound agents */}
-          {/* Outbound agents wait for the recipient to speak first (e.g., "Hello?") */}
-          {agentDirection !== "outbound" && (
+          {/* First Message - Show for inbound agents and Inspra outbound agents.
+              Inspra outbound requires firstSay for the AI to speak when call connects.
+              VAPI/Retell outbound agents wait for the recipient to speak first. */}
+          {(agentDirection !== "outbound" || selectedProvider === "inspra") && (
             <div className="space-y-2">
-              <Label htmlFor="first_message">First Message</Label>
+              <Label htmlFor="first_message">
+                First Message
+                {agentDirection === "outbound" && selectedProvider === "inspra" && (
+                  <span className="ml-1 text-xs text-amber-600 dark:text-amber-400 font-normal">
+                    (required for Inspra outbound)
+                  </span>
+                )}
+              </Label>
               <Input
                 id="first_message"
-                placeholder="Hello! How can I help you today?"
+                placeholder={
+                  agentDirection === "outbound"
+                    ? "Hi, this is your AI assistant calling..."
+                    : "Hello! How can I help you today?"
+                }
                 {...register("config.first_message")}
                 disabled={isSubmitting}
               />
@@ -1275,7 +1287,7 @@ export function WorkspaceAgentForm({
           )}
           
           {/* Outbound Agent Info Banner */}
-          {agentDirection === "outbound" && (
+          {agentDirection === "outbound" && selectedProvider !== "inspra" && (
             <div className="p-4 rounded-lg bg-blue-500/10 border border-blue-500/20">
               <div className="flex items-start gap-3">
                 <PhoneOutgoing className="h-5 w-5 text-blue-500 mt-0.5 shrink-0" />
@@ -1285,8 +1297,25 @@ export function WorkspaceAgentForm({
                   </p>
                   <p className="text-xs text-muted-foreground mt-1">
                     For outbound calls, the agent waits for the recipient to speak first 
-                    (e.g., "Hello?") before responding according to the system prompt.
+                    (e.g., &quot;Hello?&quot;) before responding according to the system prompt.
                     No initial greeting is needed.
+                  </p>
+                </div>
+              </div>
+            </div>
+          )}
+          {agentDirection === "outbound" && selectedProvider === "inspra" && (
+            <div className="p-4 rounded-lg bg-amber-500/10 border border-amber-500/20">
+              <div className="flex items-start gap-3">
+                <PhoneOutgoing className="h-5 w-5 text-amber-500 mt-0.5 shrink-0" />
+                <div>
+                  <p className="text-sm font-medium text-amber-600 dark:text-amber-400">
+                    Inspra Outbound Agent
+                  </p>
+                  <p className="text-xs text-muted-foreground mt-1">
+                    Inspra outbound agents speak first when the call connects.
+                    Make sure to set a First Message above (e.g., &quot;Hi, this is...&quot;).
+                    Without it, the recipient will hear silence.
                   </p>
                 </div>
               </div>
@@ -1294,6 +1323,27 @@ export function WorkspaceAgentForm({
           )}
         </CardContent>
       </Card>
+
+      {/* Inspra Deploy Warning */}
+      {selectedProvider === "inspra" && initialData && (initialData.config as any)?.inspra_needs_deploy && (
+        <Card className="border-amber-500/50 bg-amber-500/5">
+          <CardContent className="pt-6">
+            <div className="flex items-start gap-3">
+              <PhoneOutgoing className="h-5 w-5 text-amber-500 mt-0.5 shrink-0" />
+              <div>
+                <p className="text-sm font-medium text-amber-600 dark:text-amber-400">
+                  Deploy Required on Inspra Dashboard
+                </p>
+                <p className="text-xs text-muted-foreground mt-1">
+                  This agent has been synced to Inspra but needs to be <strong>deployed</strong> from
+                  the Inspra dashboard for calls to work with AI voice. Go to your Inspra dashboard,
+                  find this agent, and click the <strong>Deploy</strong> button.
+                </p>
+              </div>
+            </div>
+          </CardContent>
+        </Card>
+      )}
 
       {/* Webhook URL - Read-Only, Auto-Generated */}
       {(selectedProvider === "retell" || selectedProvider === "vapi") && (

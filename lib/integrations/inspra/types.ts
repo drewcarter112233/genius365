@@ -138,6 +138,7 @@ export interface InspraCallCreate {
 
 /** Inspra call model returned on creation */
 export interface InspraCall {
+  id?: string
   agentId: string
   phoneNumber: string
   type?: string

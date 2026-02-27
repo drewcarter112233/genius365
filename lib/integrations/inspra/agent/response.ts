@@ -78,6 +78,16 @@ export async function processInspraResponse(
       baseUrl = `https://${baseUrl}`
     }
 
+    const isLocalhost =
+      baseUrl.includes("localhost") || baseUrl.includes("127.0.0.1")
+    if (isLocalhost) {
+      console.warn(
+        "[InspraResponse] WARNING: Webhook URL points to localhost. " +
+        "Inspra will not be able to deliver webhooks. " +
+        "Set NEXT_PUBLIC_APP_URL to your ngrok/public URL."
+      )
+    }
+
     const webhookUrl = currentAgent?.workspace_id
       ? `${baseUrl}/api/webhooks/w/${currentAgent.workspace_id}/inspra`
       : `${baseUrl}/api/webhooks/inspra`

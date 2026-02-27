@@ -20,6 +20,7 @@ import { createClient } from "@supabase/supabase-js"
 import { getWorkspaceContext, checkWorkspacePaywall } from "@/lib/api/workspace-auth"
 import { apiResponse, apiError, unauthorized, serverError, forbidden } from "@/lib/api/helpers"
 import { safeVapiSync } from "@/lib/integrations/vapi/agent/sync"
+import { safeInspraSync } from "@/lib/integrations/inspra/agent/sync"
 import { env } from "@/lib/env"
 import type { AIAgent } from "@/types/database.types"
 
@@ -43,6 +44,11 @@ function getSupabaseAdmin() {
 function getExpectedWebhookUrl(workspaceId: string): string {
   const baseUrl = (env.appUrl || "https://genius365.vercel.app").replace(/\/$/, "")
   return `${baseUrl}/api/webhooks/w/${workspaceId}/vapi`
+}
+
+function getExpectedInspraWebhookUrl(workspaceId: string): string {
+  const baseUrl = (env.appUrl || "https://genius365.vercel.app").replace(/\/$/, "")
+  return `${baseUrl}/api/webhooks/w/${workspaceId}/inspra`
 }
 
 /**
@@ -112,15 +118,14 @@ export async function POST(
 
     const supabase = getSupabaseAdmin()
 
-    // Build query for agents
+    // Build query for agents - support both VAPI and Inspra
     let query = supabase
       .from("ai_agents")
       .select("*")
       .eq("workspace_id", ctx.workspace.id)
-      .eq("provider", "vapi")
+      .in("provider", ["vapi", "inspra"])
       .is("deleted_at", null)
 
-    // Filter to specific agents if provided
     if (agentIds && agentIds.length > 0) {
       query = query.in("id", agentIds)
     }
@@ -135,15 +140,15 @@ export async function POST(
     if (!agents || agents.length === 0) {
       return apiResponse({
         success: true,
-        message: "No VAPI agents found to resync",
+        message: "No VAPI/Inspra agents found to resync",
         resynced: 0,
         skipped: 0,
         failed: 0,
       })
     }
 
-    // Get VAPI API key
-    const { data: assignment } = await supabase
+    // Get API keys per provider
+    const { data: vapiAssignment } = await supabase
       .from("workspace_integration_assignments")
       .select(`
         partner_integration:partner_integrations (
@@ -155,86 +160,115 @@ export async function POST(
       .eq("provider", "vapi")
       .single()
 
-    const apiKeys = (assignment?.partner_integration as any)?.api_keys
-    const secretKey = apiKeys?.default_secret_key
+    const vapiApiKeys = (vapiAssignment?.partner_integration as any)?.api_keys
+    const vapiSecretKey = vapiApiKeys?.default_secret_key
 
-    if (!secretKey) {
-      return apiError("No VAPI API key configured for this workspace")
-    }
+    const expectedVapiWebhookUrl = getExpectedWebhookUrl(ctx.workspace.id)
+    const expectedInspraWebhookUrl = getExpectedInspraWebhookUrl(ctx.workspace.id)
 
-    const expectedWebhookUrl = getExpectedWebhookUrl(ctx.workspace.id)
     const results: Array<{
       agentId: string
       agentName: string
+      provider: string
       status: "resynced" | "skipped" | "failed"
       previousUrl?: string
       newUrl?: string
       error?: string
     }> = []
 
-    // Process each agent
     for (const agent of agents) {
       const result: typeof results[0] = {
         agentId: agent.id,
         agentName: agent.name,
+        provider: agent.provider,
         status: "skipped",
       }
 
-      // Skip if not synced
       if (!agent.external_agent_id) {
         result.status = "skipped"
-        result.error = "Agent not synced to VAPI"
+        result.error = `Agent not synced to ${agent.provider}`
         results.push(result)
         continue
       }
 
-      // Check if resync is needed (unless force flag is set)
-      if (!force) {
-        const checkResult = await checkAgentNeedsResync(
-          agent.external_agent_id,
-          expectedWebhookUrl,
-          secretKey
-        )
-
-        if (!checkResult.needsResync) {
+      if (agent.provider === "vapi") {
+        if (!vapiSecretKey) {
           result.status = "skipped"
-          result.previousUrl = checkResult.currentUrl
-          result.newUrl = expectedWebhookUrl
+          result.error = "No VAPI API key configured"
           results.push(result)
           continue
         }
 
-        result.previousUrl = checkResult.currentUrl
-      }
-
-      // Perform resync
-      console.log(`[ResyncWebhooks] Resyncing agent ${agent.id} (${agent.name})...`)
-
-      try {
-        const syncResult = await safeVapiSync(agent as AIAgent, "update")
-
-        if (syncResult.success) {
-          result.status = "resynced"
-          result.newUrl = expectedWebhookUrl
-          console.log(`[ResyncWebhooks] Successfully resynced agent ${agent.id}`)
-        } else {
-          result.status = "failed"
-          result.error = syncResult.error || "Unknown sync error"
-          console.error(`[ResyncWebhooks] Failed to resync agent ${agent.id}:`, syncResult.error)
+        if (!force) {
+          const checkResult = await checkAgentNeedsResync(
+            agent.external_agent_id,
+            expectedVapiWebhookUrl,
+            vapiSecretKey
+          )
+          if (!checkResult.needsResync) {
+            result.status = "skipped"
+            result.previousUrl = checkResult.currentUrl
+            result.newUrl = expectedVapiWebhookUrl
+            results.push(result)
+            continue
+          }
+          result.previousUrl = checkResult.currentUrl
         }
-      } catch (error) {
-        result.status = "failed"
-        result.error = error instanceof Error ? error.message : "Unknown error"
-        console.error(`[ResyncWebhooks] Exception resyncing agent ${agent.id}:`, error)
+
+        console.log(`[ResyncWebhooks] Resyncing VAPI agent ${agent.id} (${agent.name})...`)
+        try {
+          const syncResult = await safeVapiSync(agent as AIAgent, "update")
+          if (syncResult.success) {
+            result.status = "resynced"
+            result.newUrl = expectedVapiWebhookUrl
+          } else {
+            result.status = "failed"
+            result.error = syncResult.error || "Unknown sync error"
+          }
+        } catch (error) {
+          result.status = "failed"
+          result.error = error instanceof Error ? error.message : "Unknown error"
+        }
+      } else if (agent.provider === "inspra") {
+        // For Inspra, check stored webhook URL vs expected
+        const currentWebhookUrl = (agent.config as any)?.provider_webhook_url || ""
+        const needsResync = force ||
+          !currentWebhookUrl ||
+          currentWebhookUrl.includes("localhost") ||
+          currentWebhookUrl.includes("127.0.0.1") ||
+          (currentWebhookUrl.includes("ngrok") && !expectedInspraWebhookUrl.includes("ngrok")) ||
+          currentWebhookUrl !== expectedInspraWebhookUrl
+
+        if (!needsResync) {
+          result.status = "skipped"
+          result.previousUrl = currentWebhookUrl
+          result.newUrl = expectedInspraWebhookUrl
+          results.push(result)
+          continue
+        }
+
+        result.previousUrl = currentWebhookUrl
+
+        console.log(`[ResyncWebhooks] Resyncing Inspra agent ${agent.id} (${agent.name})...`)
+        try {
+          const syncResult = await safeInspraSync(agent as AIAgent, "update")
+          if (syncResult.success) {
+            result.status = "resynced"
+            result.newUrl = expectedInspraWebhookUrl
+          } else {
+            result.status = "failed"
+            result.error = syncResult.error || "Unknown sync error"
+          }
+        } catch (error) {
+          result.status = "failed"
+          result.error = error instanceof Error ? error.message : "Unknown error"
+        }
       }
 
       results.push(result)
-
-      // Small delay between resyncs to avoid rate limiting
       await new Promise((resolve) => setTimeout(resolve, 500))
     }
 
-    // Summary
     const resynced = results.filter((r) => r.status === "resynced").length
     const skipped = results.filter((r) => r.status === "skipped").length
     const failed = results.filter((r) => r.status === "failed").length
@@ -242,7 +276,8 @@ export async function POST(
     return apiResponse({
       success: failed === 0,
       message: `Resync complete: ${resynced} resynced, ${skipped} skipped, ${failed} failed`,
-      expectedWebhookUrl,
+      expectedVapiWebhookUrl,
+      expectedInspraWebhookUrl,
       currentAppUrl: env.appUrl,
       resynced,
       skipped,

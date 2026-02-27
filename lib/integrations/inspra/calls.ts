@@ -35,8 +35,10 @@ export interface InspraOutboundCallParams {
 export interface InspraOutboundCallResponse {
   success: boolean
   data?: {
+    id: string
     agentId: string
     phoneNumber: string
+    customerPhone: string
     status: string
     createdAt: string
     cost: number
@@ -90,7 +92,6 @@ export async function createInspraOutboundCall(
       agentId,
       cli: normalizedCli,
       phone: normalizedPhone,
-      type: "outbound",
     }
 
     if (variables) {
@@ -154,19 +155,21 @@ export async function createInspraOutboundCall(
     }
 
     console.log("[InspraCalls] Outbound call created successfully:", {
+      id: result.data.id,
       status: result.data.status,
       inspraPhone: result.data.phoneNumber,
       customerPhone: result.data.customer?.number,
       agentId: result.data.agentId,
-      type: result.data.type,
       createdAt: result.data.createdAt,
     })
 
     return {
       success: true,
       data: {
+        id: result.data.id || `inspra-${Date.now()}`,
         agentId: result.data.agentId,
         phoneNumber: result.data.phoneNumber,
+        customerPhone: result.data.customer?.number || params.phone,
         status: result.data.status || "queued",
         createdAt: result.data.createdAt,
         cost: result.data.cost || 0,

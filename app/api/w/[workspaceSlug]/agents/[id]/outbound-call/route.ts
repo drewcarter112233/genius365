@@ -690,35 +690,50 @@ export async function POST(request: NextRequest, { params }: RouteContext) {
 
       const { secretKey, config: inspraConfig } = integrationDetails
 
-      // Resolve CLI phone number for Inspra outbound calls.
+      // Check if agent needs deployment on Inspra dashboard
+      const agentConfig = typedAgent.config as Record<string, unknown> | null
+      if (agentConfig?.inspra_needs_deploy) {
+        console.warn(
+          "[OutboundCall] Inspra agent may not be deployed. " +
+          "Deploy the agent from the Inspra dashboard for AI voice to work."
+        )
+      }
+
+      if (!agentConfig?.first_message) {
+        console.warn("[OutboundCall] Inspra agent has no first_message configured - call may have no initial voice")
+      }
+
+      // Resolve CLI (Caller Line Identification) for Inspra outbound calls.
+      // Inspra requires a CLI number registered on their telephony system.
+      //
       // Priority:
-      // 1. Agent's assigned phone number IF it's an Inspra-provider number
-      // 2. Inspra integration's shared_outbound_phone_number (from org config)
-      // 3. Agent's assigned phone number from any provider (with warning)
+      // 1. Agent's assigned phone number synced to Inspra (provider="inspra")
+      // 2. Inspra integration's shared_outbound_phone_number (org-level config)
+      // 3. Agent's assigned phone number from any provider (last resort with warning)
+      // 4. Agent's external_phone_number field
       let resolvedCli: string | undefined = undefined
       let cliSource = ""
 
       if (typedAgent.assigned_phone_number_id) {
         const { data: phoneNumber } = await ctx.adminClient
           .from("phone_numbers")
-          .select("id, phone_number, provider, external_id")
+          .select("id, phone_number, phone_number_e164, provider, external_id")
           .eq("id", typedAgent.assigned_phone_number_id)
           .single()
 
-        if (phoneNumber?.phone_number) {
+        if (phoneNumber) {
           if (phoneNumber.provider === "inspra") {
-            resolvedCli = phoneNumber.phone_number
+            resolvedCli = phoneNumber.phone_number_e164 || phoneNumber.phone_number
             cliSource = "agent-assigned-inspra-number"
           } else {
             console.warn(
-              `[OutboundCall] Inspra agent has phone number from different provider: ${phoneNumber.provider}. ` +
-              `This may not work — Inspra requires a CLI registered on its telephony system.`
+              `[OutboundCall] Inspra agent has phone number from provider: ${phoneNumber.provider}. ` +
+              `Inspra requires a CLI registered on its telephony system.`
             )
           }
         }
       }
 
-      // Fallback: Use the shared outbound phone from Inspra integration config
       if (!resolvedCli) {
         const sharedOutbound = (inspraConfig as Record<string, unknown>)?.shared_outbound_phone_number as string | undefined
         if (sharedOutbound) {
@@ -728,35 +743,33 @@ export async function POST(request: NextRequest, { params }: RouteContext) {
         }
       }
 
-      // Last resort: use any assigned phone number regardless of provider
-      if (!resolvedCli) {
-        if (typedAgent.assigned_phone_number_id) {
-          const { data: phoneNumber } = await ctx.adminClient
-            .from("phone_numbers")
-            .select("id, phone_number, provider")
-            .eq("id", typedAgent.assigned_phone_number_id)
-            .single()
+      if (!resolvedCli && typedAgent.assigned_phone_number_id) {
+        const { data: phoneNumber } = await ctx.adminClient
+          .from("phone_numbers")
+          .select("id, phone_number, phone_number_e164, provider")
+          .eq("id", typedAgent.assigned_phone_number_id)
+          .single()
 
-          if (phoneNumber?.phone_number) {
-            resolvedCli = phoneNumber.phone_number
-            cliSource = `fallback-${phoneNumber.provider}-number`
-            console.warn(
-              `[OutboundCall] Using ${phoneNumber.provider} phone number as Inspra CLI (may not connect). ` +
-              `Configure an Inspra outbound phone number in the Inspra integration settings.`
-            )
-          }
+        if (phoneNumber?.phone_number) {
+          resolvedCli = phoneNumber.phone_number_e164 || phoneNumber.phone_number
+          cliSource = `fallback-${phoneNumber.provider}-number`
+          console.warn(
+            `[OutboundCall] Using ${phoneNumber.provider} phone number as Inspra CLI (may not connect). ` +
+            `Sync an Inspra phone number or configure shared outbound in the Inspra integration settings.`
+          )
         }
+      }
 
-        if (!resolvedCli && typedAgent.external_phone_number) {
-          resolvedCli = typedAgent.external_phone_number
-          cliSource = "agent-external-phone"
-        }
+      if (!resolvedCli && typedAgent.external_phone_number) {
+        resolvedCli = typedAgent.external_phone_number
+        cliSource = "agent-external-phone"
       }
 
       if (!resolvedCli) {
         return apiError(
           "No Inspra outbound phone number configured. " +
-          "Set a shared outbound phone number in the Inspra integration settings, " +
+          "Sync a phone number to Inspra (Org > Telephony), " +
+          "set a shared outbound phone in the Inspra integration settings, " +
           "or assign an Inspra phone number to this agent.",
           400
         )
@@ -785,10 +798,48 @@ export async function POST(request: NextRequest, { params }: RouteContext) {
         )
       }
 
+      // Create an initial conversation record so the call is tracked immediately.
+      // Webhooks will update this record with transcript, duration, etc.
+      const supabase = getSupabaseAdmin()
+      let conversationId: string | null = null
+      try {
+        const { data: conversation, error: convoError } = await supabase
+          .from("conversations")
+          .insert({
+            external_id: callResult.data.id,
+            workspace_id: ctx.workspace.id,
+            agent_id: typedAgent.id,
+            direction: "outbound",
+            status: "initiated",
+            phone_number: customerNumber,
+            started_at: new Date().toISOString(),
+            metadata: {
+              provider: "inspra",
+              call_type: "outbound",
+              inspra_agent_id: typedAgent.external_agent_id,
+              inspra_phone: resolvedCli,
+              cli_source: cliSource,
+              customer_name: customerName || null,
+            },
+          })
+          .select("id")
+          .single()
+
+        if (!convoError && conversation) {
+          conversationId = conversation.id
+          console.log("[OutboundCall] Inspra conversation created:", conversationId)
+        } else {
+          console.error("[OutboundCall] Failed to create conversation record:", convoError)
+        }
+      } catch (convoErr) {
+        console.error("[OutboundCall] Exception creating conversation:", convoErr)
+      }
+
       return apiResponse({
         success: true,
         provider: "inspra",
-        callId: callResult.data.phoneNumber,
+        callId: callResult.data.id,
+        conversationId,
         status: callResult.data.status,
         customerNumber,
         fromNumber: resolvedCli,
