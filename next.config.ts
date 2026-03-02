@@ -1,4 +1,6 @@
-import { withSentryConfig } from "@sentry/nextjs";
+// NOTE: Sentry withSentryConfig temporarily disabled to diagnose Vercel deployment failure.
+// Uncomment once deployment succeeds to confirm Sentry isn't the cause.
+// import { withSentryConfig } from "@sentry/nextjs";
 import type { NextConfig } from "next"
 
 const nextConfig: NextConfig = {
@@ -74,23 +76,22 @@ const nextConfig: NextConfig = {
   },
 }
 
-const hasSentryAuthToken = !!process.env.SENTRY_AUTH_TOKEN
+export default nextConfig
 
-export default withSentryConfig(nextConfig, {
-  org: "genius365",
-  project: "javascript-nextjs",
-  silent: !process.env.CI,
-
-  widenClientFileUpload: false,
-
-  tunnelRoute: hasSentryAuthToken ? "/monitoring" : undefined,
-
-  disableLogger: process.env.NODE_ENV !== "production",
-
-  webpack: {
-    automaticVercelMonitors: false,
-    treeshake: {
-      removeDebugLogging: true,
-    },
-  },
-});
+// --- Sentry config (temporarily disabled for deployment diagnosis) ---
+// const hasSentryAuthToken = !!process.env.SENTRY_AUTH_TOKEN
+//
+// export default withSentryConfig(nextConfig, {
+//   org: "genius365",
+//   project: "javascript-nextjs",
+//   silent: !process.env.CI,
+//   widenClientFileUpload: false,
+//   tunnelRoute: hasSentryAuthToken ? "/monitoring" : undefined,
+//   disableLogger: process.env.NODE_ENV !== "production",
+//   webpack: {
+//     automaticVercelMonitors: false,
+//     treeshake: {
+//       removeDebugLogging: true,
+//     },
+//   },
+// });
