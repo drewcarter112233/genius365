@@ -1,18 +1,22 @@
 /**
- * Campaign Provider - VAPI-Only Outbound Calling
- * 
- * This module provides the interface for campaign outbound calling using VAPI.
- * Inspra integration has been deprecated in favor of direct VAPI calls.
+ * Campaign Provider - Multi-Provider Outbound Calling
+ *
+ * Supports VAPI, Retell, and Inspra for campaign batch operations.
+ * - VAPI: Uses our custom batch engine (no native batch API)
+ * - Retell: State-based campaign control
+ * - Inspra: Uses native batch API (POST /batch, /batch/terminate, etc.)
  */
 
 import {
   startVapiBatch,
-  isWithinBusinessHours,
-  getNextBusinessHourWindow,
   type VapiBatchConfig,
   type VapiBatchCallItem,
   type VapiBatchResult,
 } from "./vapi/batch-calls"
+import {
+  isWithinBusinessHours,
+  getNextBusinessHourWindow,
+} from "@/lib/campaigns/business-hours"
 import { createClient } from "@supabase/supabase-js"
 
 import type { BusinessHoursConfig } from "@/types/database.types"
@@ -77,7 +81,7 @@ function createCampaignStatusChecker(campaignId: string) {
 // TYPES
 // ============================================================================
 
-export type CampaignProvider = "vapi"
+export type CampaignProvider = "vapi" | "retell" | "inspra"
 
 export interface CampaignProviderConfig {
   // VAPI config (required)
@@ -275,9 +279,13 @@ async function executeVapiBatch(
 // ============================================================================
 
 /**
- * Terminate a campaign batch
- * 
- * Note: VAPI doesn't have native batch terminate - we track state locally via DB
+ * Terminate a campaign batch.
+ *
+ * Provider behaviour:
+ * - VAPI / Retell: State-based – setting campaign status to "cancelled" in DB
+ *   prevents further calls from being started.
+ * - Inspra: Calls native batch terminate API to remove queued calls, then
+ *   also updates local DB state.
  */
 export async function terminateCampaignBatch(
   workspaceId: string,
@@ -286,15 +294,120 @@ export async function terminateCampaignBatch(
   vapiConfig?: CampaignProviderConfig["vapi"]
 ): Promise<CampaignBatchResult> {
   const batchRef = `campaign-${campaignId}`
-  
-  // VAPI doesn't have native terminate - just return success
-  // The campaign status in DB controls whether we continue making calls
-  console.log(`[CampaignProvider] VAPI terminate (state-based): ${batchRef}`)
-  
+  const adminClient = getSupabaseAdmin()
+
+  // Determine provider from agent
+  const { data: agentData } = await adminClient
+    .from("ai_agents")
+    .select("provider")
+    .eq("external_agent_id", agentId)
+    .eq("workspace_id", workspaceId)
+    .single()
+
+  const provider = (agentData?.provider as string) || "vapi"
+
+  if (provider === "inspra") {
+    return terminateInspraCampaign(workspaceId, agentId, campaignId, batchRef)
+  }
+
+  // VAPI / Retell: state-based terminate
+  console.log(`[CampaignProvider] ${provider} terminate (state-based): ${batchRef}`)
+
   return {
     success: true,
     provider: "vapi",
     batchRef,
+  }
+}
+
+/**
+ * Terminate an Inspra campaign using the native batch terminate API.
+ */
+async function terminateInspraCampaign(
+  workspaceId: string,
+  agentId: string,
+  campaignId: string,
+  batchRef: string,
+): Promise<CampaignBatchResult> {
+  const adminClient = getSupabaseAdmin()
+
+  console.log(`[CampaignProvider] Inspra terminate: ${batchRef}`)
+
+  // Get stored batch ref from campaign metadata
+  const { data: campaign } = await adminClient
+    .from("call_campaigns")
+    .select("metadata")
+    .eq("id", campaignId)
+    .single()
+
+  const metadata = campaign?.metadata as Record<string, unknown> | null
+  const inspraBatchRef = (metadata?.inspra_batch_ref as string) || batchRef
+
+  // Resolve Inspra API key
+  const { data: workspace } = await adminClient
+    .from("workspaces")
+    .select("partner_id")
+    .eq("id", workspaceId)
+    .single()
+
+  if (!workspace?.partner_id) {
+    return { success: false, provider: "vapi", batchRef, error: "Workspace not found" }
+  }
+
+  const { data: assignment } = await adminClient
+    .from("workspace_integration_assignments")
+    .select(`
+      partner_integration:partner_integrations (api_keys, is_active)
+    `)
+    .eq("workspace_id", workspaceId)
+    .eq("provider", "inspra")
+    .single()
+
+  let apiKey: string | null = null
+  if (assignment?.partner_integration) {
+    const pi = assignment.partner_integration as any
+    if (pi.is_active) apiKey = pi.api_keys?.default_secret_key
+  }
+
+  if (!apiKey) {
+    const { data: defaultInt } = await adminClient
+      .from("partner_integrations")
+      .select("api_keys, is_active")
+      .eq("partner_id", workspace.partner_id)
+      .eq("provider", "inspra")
+      .eq("is_default", true)
+      .eq("is_active", true)
+      .single()
+
+    if (defaultInt?.is_active) {
+      apiKey = (defaultInt.api_keys as any)?.default_secret_key
+    }
+  }
+
+  if (!apiKey) {
+    console.warn("[CampaignProvider] No Inspra API key for terminate, falling back to state-based")
+    return { success: true, provider: "vapi", batchRef }
+  }
+
+  try {
+    const { terminateInspraBatch } = await import("./inspra/batch-calls")
+
+    const result = await terminateInspraBatch({
+      apiKey,
+      agentId,
+      batchRef: inspraBatchRef,
+    })
+
+    if (!result.success) {
+      console.warn(`[CampaignProvider] Inspra terminate API failed: ${result.error}, continuing with state-based`)
+    } else {
+      console.log("[CampaignProvider] Inspra batch terminated via API")
+    }
+
+    return { success: true, provider: "vapi", batchRef }
+  } catch (error) {
+    console.error("[CampaignProvider] Inspra terminate exception:", error)
+    return { success: true, provider: "vapi", batchRef }
   }
 }
 

@@ -19,8 +19,7 @@ import type {
 // CONFIGURATION
 // ============================================================================
 
-const INSPRA_BASE_URL =
-  process.env.INSPRA_API_BASE_URL || "https://api.inspra.ai"
+const INSPRA_BASE_URL = "https://api.inspra.ai"
 
 // ============================================================================
 // TYPES
@@ -62,20 +61,10 @@ export interface CreateInspraBatchParams {
 // ============================================================================
 
 export async function createInspraBatch(
-  params: CreateInspraBatchParams
+  params: CreateInspraBatchParams,
 ): Promise<InspraBatchResult> {
-  const {
-    apiKey,
-    agentId,
-    cli,
-    callList,
-    batchRef,
-    nbf,
-    exp,
-    blockRules,
-    businessHours,
-    baseUrl,
-  } = params
+  const { apiKey, agentId, cli, callList, batchRef, nbf, exp, blockRules, businessHours, baseUrl } =
+    params
 
   try {
     console.log("[InspraBatch] Creating batch:", {
@@ -83,6 +72,8 @@ export async function createInspraBatch(
       cli,
       totalCalls: callList.length,
       batchRef,
+      baseUrl: baseUrl || "(not set)",
+      hasBusinessHours: !!businessHours,
     })
 
     const payload: InspraBatchCreate = {
@@ -115,11 +106,7 @@ export async function createInspraBatch(
       } catch {
         errorData = { message: errorText || `HTTP ${response.status}` }
       }
-      console.error(
-        "[InspraBatch] Create batch error:",
-        response.status,
-        errorData
-      )
+      console.error("[InspraBatch] Create batch error:", response.status, errorData)
       return {
         success: false,
         error:
@@ -153,10 +140,7 @@ export async function createInspraBatch(
     console.error("[InspraBatch] Create batch exception:", error)
     return {
       success: false,
-      error:
-        error instanceof Error
-          ? error.message
-          : "Unknown error creating batch",
+      error: error instanceof Error ? error.message : "Unknown error creating batch",
     }
   }
 }
@@ -194,16 +178,10 @@ export async function terminateInspraBatch(params: {
       } catch {
         errorData = { message: errorText || `HTTP ${response.status}` }
       }
-      console.error(
-        "[InspraBatch] Terminate error:",
-        response.status,
-        errorData
-      )
+      console.error("[InspraBatch] Terminate error:", response.status, errorData)
       return {
         success: false,
-        error:
-          (errorData.message as string) ||
-          `Inspra API error: ${response.status}`,
+        error: (errorData.message as string) || `Inspra API error: ${response.status}`,
       }
     }
 
@@ -214,10 +192,7 @@ export async function terminateInspraBatch(params: {
     console.error("[InspraBatch] Terminate exception:", error)
     return {
       success: false,
-      error:
-        error instanceof Error
-          ? error.message
-          : "Unknown error terminating batch",
+      error: error instanceof Error ? error.message : "Unknown error terminating batch",
     }
   }
 }
@@ -258,9 +233,7 @@ export async function pauseInspraBatch(params: {
       console.error("[InspraBatch] Pause error:", response.status, errorData)
       return {
         success: false,
-        error:
-          (errorData.message as string) ||
-          `Inspra API error: ${response.status}`,
+        error: (errorData.message as string) || `Inspra API error: ${response.status}`,
       }
     }
 
@@ -271,10 +244,7 @@ export async function pauseInspraBatch(params: {
     console.error("[InspraBatch] Pause exception:", error)
     return {
       success: false,
-      error:
-        error instanceof Error
-          ? error.message
-          : "Unknown error pausing batch",
+      error: error instanceof Error ? error.message : "Unknown error pausing batch",
     }
   }
 }
@@ -315,9 +285,7 @@ export async function resumeInspraBatch(params: {
       console.error("[InspraBatch] Resume error:", response.status, errorData)
       return {
         success: false,
-        error:
-          (errorData.message as string) ||
-          `Inspra API error: ${response.status}`,
+        error: (errorData.message as string) || `Inspra API error: ${response.status}`,
       }
     }
 
@@ -328,10 +296,7 @@ export async function resumeInspraBatch(params: {
     console.error("[InspraBatch] Resume exception:", error)
     return {
       success: false,
-      error:
-        error instanceof Error
-          ? error.message
-          : "Unknown error resuming batch",
+      error: error instanceof Error ? error.message : "Unknown error resuming batch",
     }
   }
 }

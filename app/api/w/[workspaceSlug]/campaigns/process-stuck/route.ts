@@ -92,7 +92,6 @@ export async function POST(
 
       try {
         // STEP 1: First, clean up any stale "calling" recipients
-        // These are calls where VAPI never sent a webhook (might have been stuck due to 522, etc.)
         const cleanupResult = await cleanupStaleCalls(campaign.id)
         if (cleanupResult.staleRecipientsUpdated > 0) {
           console.log(`[ProcessStuck] Campaign ${campaign.id}: cleaned up ${cleanupResult.staleRecipientsUpdated} stale calls`)

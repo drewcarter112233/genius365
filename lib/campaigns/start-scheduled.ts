@@ -11,7 +11,7 @@ import {
   startNextCalls,
   getProviderConfigForCampaign,
 } from "@/lib/campaigns/call-queue-manager"
-import { isWithinBusinessHours, getNextBusinessHoursInfo } from "@/lib/integrations/vapi/batch-calls"
+import { isWithinBusinessHours, getNextBusinessHoursInfo } from "@/lib/campaigns/business-hours"
 import type { BusinessHoursConfig } from "@/types/database.types"
 
 export interface StartScheduledResult {

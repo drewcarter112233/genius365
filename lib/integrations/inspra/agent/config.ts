@@ -15,8 +15,7 @@ import type {
 // CONFIGURATION
 // ============================================================================
 
-const INSPRA_BASE_URL =
-  process.env.INSPRA_API_BASE_URL || "https://api.inspra.ai"
+const INSPRA_BASE_URL = "https://api.inspra.ai"
 
 // ============================================================================
 // RESPONSE TYPE
@@ -34,13 +33,10 @@ export interface InspraApiResult {
 
 export async function createInspraAgent(
   payload: InspraAgentCreate,
-  apiKey: string
+  apiKey: string,
 ): Promise<InspraApiResult> {
   try {
-    console.log(
-      "[InspraConfig] Creating agent with payload:",
-      JSON.stringify(payload, null, 2)
-    )
+    console.log("[InspraConfig] Creating agent with payload:", JSON.stringify(payload, null, 2))
 
     const response = await fetch(`${INSPRA_BASE_URL}/agent/`, {
       method: "POST",
@@ -68,10 +64,7 @@ export async function createInspraAgent(
       return { success: false, error: "Inspra API returned success=false" }
     }
 
-    console.log(
-      "[InspraConfig] Agent created successfully:",
-      result.data.docId
-    )
+    console.log("[InspraConfig] Agent created successfully:", result.data.docId)
     return { success: true, data: result.data }
   } catch (error) {
     console.error("[InspraConfig] Create exception:", error)
@@ -85,7 +78,7 @@ export async function createInspraAgent(
 export async function updateInspraAgent(
   agentId: string,
   payload: InspraAgentUpdate,
-  apiKey: string
+  apiKey: string,
 ): Promise<InspraApiResult> {
   try {
     const response = await fetch(`${INSPRA_BASE_URL}/agent/${agentId}`, {
@@ -123,10 +116,7 @@ export async function updateInspraAgent(
   }
 }
 
-export async function deleteInspraAgent(
-  agentId: string,
-  apiKey: string
-): Promise<InspraApiResult> {
+export async function deleteInspraAgent(agentId: string, apiKey: string): Promise<InspraApiResult> {
   try {
     const response = await fetch(`${INSPRA_BASE_URL}/agent/${agentId}`, {
       method: "DELETE",
@@ -163,10 +153,7 @@ export async function deleteInspraAgent(
   }
 }
 
-export async function getInspraAgent(
-  agentId: string,
-  apiKey: string
-): Promise<InspraApiResult> {
+export async function getInspraAgent(agentId: string, apiKey: string): Promise<InspraApiResult> {
   try {
     const response = await fetch(`${INSPRA_BASE_URL}/agent/${agentId}`, {
       method: "GET",

@@ -218,29 +218,29 @@ export async function assertWorkspacePermission(
   workspaceSlug: string,
   permission: Permission
 ): Promise<WorkspacePermissionContext> {
-  const result = await checkWorkspacePermission(workspaceSlug, permission)
-
-  if (!result.allowed) {
-    throw new Error(result.reason || "Permission denied")
-  }
-
   const auth = await getPartnerAuthContext()
-  
+
   if (!auth || !auth.user) {
     throw new Error("Not authenticated")
   }
-  
+
   const workspace = auth.workspaces.find((w) => w.slug === workspaceSlug)
-  
+
   if (!workspace) {
-    throw new Error("Workspace not found")
+    throw new Error("Not a member of this workspace")
+  }
+
+  const role = workspace.role as WorkspaceRole
+
+  if (!hasWorkspacePermission(role, permission)) {
+    throw new Error(`Role '${role}' does not have permission '${permission}'`)
   }
 
   return {
     workspaceId: workspace.id,
     workspaceSlug: workspace.slug,
     userId: auth.user.id,
-    role: result.role as WorkspaceRole,
+    role,
   }
 }
 
@@ -251,22 +251,26 @@ export async function assertWorkspacePermission(
 export async function assertPartnerPermission(
   permission: Permission
 ): Promise<PartnerPermissionContext> {
-  const result = await checkPartnerPermission(permission)
-
-  if (!result.allowed) {
-    throw new Error(result.reason || "Permission denied")
-  }
-
   const auth = await getPartnerAuthContext()
-  
+
   if (!auth || !auth.user) {
     throw new Error("Not authenticated")
+  }
+
+  if (!auth.partnerMembership) {
+    throw new Error("Not a member of this partner")
+  }
+
+  const role = auth.partnerMembership.role as PartnerRole
+
+  if (!hasPartnerPermission(role, permission)) {
+    throw new Error(`Role '${role}' does not have permission '${permission}'`)
   }
 
   return {
     partnerId: auth.partner.id,
     userId: auth.user.id,
-    role: result.role as PartnerRole,
+    role,
   }
 }
 

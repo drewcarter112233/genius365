@@ -1,3 +1,4 @@
+import { cache as reactCache } from "react"
 import { createClient } from "@/lib/supabase/server"
 import { createAdminClient } from "@/lib/supabase/admin"
 import { getPartnerFromHost, type ResolvedPartner } from "./partner"
@@ -11,10 +12,8 @@ import type {
   PartnerMembership,
 } from "@/types/database.types"
 
-// Cache TTL for auth context (5 minutes)
 const AUTH_CONTEXT_TTL = 5 * 60 * 1000
 
-// Helper to check if user is partner admin/owner
 function isPartnerAdminOrOwner(role: PartnerMemberRole | null): boolean {
   return role === "owner" || role === "admin"
 }
@@ -41,39 +40,34 @@ export interface PartnerAuthContext {
 }
 
 /**
- * Get the partner-aware authentication context
- * This combines:
- * 1. Auth user from Supabase
- * 2. Partner resolved from hostname
- * 3. User's partner membership for that partner (parallel with step 4)
- * 4. User's workspace memberships for that partner (parallel with step 3)
- * 
- * Optimizations:
- * - Steps 3 and 4 run in parallel
- * - Results are cached for 5 minutes per user/partner combo
- * - Batch queries for partner admin workspace data
+ * Get the partner-aware authentication context.
+ * Wrapped with React cache() to deduplicate within a single request —
+ * no matter how many times layouts, pages, API handlers, or RBAC middleware
+ * call this, the Supabase auth.getUser() network call only happens once.
  */
-export async function getPartnerAuthContext(): Promise<PartnerAuthContext | null> {
+export const getPartnerAuthContext: () => Promise<PartnerAuthContext | null> = reactCache(_getPartnerAuthContextImpl)
+
+async function _getPartnerAuthContextImpl(): Promise<PartnerAuthContext | null> {
   try {
     const supabase = await createClient()
 
-    // Step 1: Get authenticated user
-    const {
-      data: { user: authUser },
-      error: authError,
-    } = await supabase.auth.getUser()
+    // Steps 1 & 2 IN PARALLEL: authenticate user + resolve partner from hostname.
+    // getUser() is a ~1s network call, getPartnerFromHost() is a ~0.5-1s cache/DB call.
+    // Running them concurrently saves the full duration of whichever is shorter.
+    const [authResult, partner] = await Promise.all([
+      supabase.auth.getUser(),
+      getPartnerFromHost(),
+    ])
+
+    const { data: { user: authUser }, error: authError } = authResult
 
     if (authError || !authUser) {
       logger.debug("No auth user", { context: "getPartnerAuthContext", error: authError?.message })
       return null
     }
 
-    // Step 2: Resolve partner from hostname
-    const partner = await getPartnerFromHost()
-
     const adminClient = createAdminClient()
-    
-    // Generate cache key for this user/partner combination
+
     const cacheKey = CacheKeys.authContext(authUser.id, partner.id)
     
     // Check cache first (for workspace/membership data only, not the full context)

@@ -126,7 +126,7 @@ export async function POST(
     })
     
     if (businessHoursConfig?.enabled) {
-      const { isWithinBusinessHours, getNextBusinessHoursInfo } = await import("@/lib/integrations/vapi/batch-calls")
+      const { isWithinBusinessHours, getNextBusinessHoursInfo } = await import("@/lib/campaigns/business-hours")
       
       if (!isWithinBusinessHours(businessHoursConfig, campaignTimezone)) {
         const nextInfo = getNextBusinessHoursInfo(businessHoursConfig, campaignTimezone)

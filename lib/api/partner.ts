@@ -1,3 +1,4 @@
+import { cache as reactCache } from "react"
 import { headers } from "next/headers"
 import { createAdminClient } from "@/lib/supabase/admin"
 import {
@@ -126,18 +127,19 @@ function toResolvedPartner(partner: Partner): ResolvedPartner {
 }
 
 /**
- * Resolves the partner based on the current request's hostname
- * This is the core of the white-label system
+ * Resolves the partner based on the current request's hostname.
+ * Wrapped with React cache() so multiple callers within the same request
+ * (layouts, getPartnerAuthContext, pages) share a single resolution.
  *
  * Resolution order:
  * 1. [DEV ONLY] DEV_PARTNER_SLUG environment variable
  * 2. Exact hostname match in partner_domains
  * 3. [DEV ONLY] Extract subdomain and match by partner slug
  * 4. Fallback to platform partner (is_platform_partner = true)
- *
- * @returns The resolved partner or throws an error if no partner found
  */
-export async function getPartnerFromHost(): Promise<ResolvedPartner> {
+export const getPartnerFromHost: () => Promise<ResolvedPartner> = reactCache(_getPartnerFromHostImpl)
+
+async function _getPartnerFromHostImpl(): Promise<ResolvedPartner> {
   const hostname = await getHostname()
   const hostnameWithPort = await getHostname(true)
   const adminClient = createAdminClient()

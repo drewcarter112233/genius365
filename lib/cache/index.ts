@@ -66,113 +66,107 @@ export function getCacheBackend(): "redis" | "memory" {
 // CACHE FUNCTIONS
 // ============================================================================
 
+// L1 in-process TTL: avoids redundant Upstash HTTP round-trips within the same
+// server process lifetime. Short enough to avoid stale data issues.
+const L1_MAX_TTL_MS = 30_000
+
 /**
- * Get a value from cache (Redis or memory)
+ * Get a value from cache.
+ *
+ * When Redis is configured the lookup order is:
+ *   L1 (in-process memory, instant) → L2 (Redis/Upstash, ~0.4-1s HTTP call)
+ * A hit at L2 is promoted to L1 so subsequent reads are free.
  */
 export async function cacheGet<T>(key: string): Promise<T | null> {
+  // L1: always check in-process memory first (zero-cost)
+  const memEntry = memoryCache.get(key) as CacheEntry<T> | undefined
+  if (memEntry && memEntry.expiresAt > Date.now()) {
+    trackCacheHit()
+    return memEntry.value
+  }
+  if (memEntry) memoryCache.delete(key)
+
   const useRedis = isRedisConfigured()
 
-  if (useRedis) {
-    const value = await redisGet<T>(key)
-    if (value !== null) {
-      trackCacheHit()
-    } else {
-      trackCacheMiss()
-    }
+  if (!useRedis) {
+    trackCacheMiss()
+    return null
+  }
+
+  // L2: Redis / Upstash
+  const value = await redisGet<T>(key)
+  if (value !== null) {
+    // Promote to L1 so repeated reads within this process are instant
+    memoryCache.set(key, {
+      value,
+      expiresAt: Date.now() + L1_MAX_TTL_MS,
+    })
+    trackCacheHit()
     return value
   }
 
-  // In-memory fallback
-  const entry = memoryCache.get(key) as CacheEntry<T> | undefined
-
-  if (!entry) {
-    trackCacheMiss()
-    return null
-  }
-
-  // Check if expired
-  if (entry.expiresAt < Date.now()) {
-    memoryCache.delete(key)
-    trackCacheMiss()
-    return null
-  }
-
-  trackCacheHit()
-  return entry.value
+  trackCacheMiss()
+  return null
 }
 
 /**
- * Set a value in cache (Redis or memory)
+ * Set a value in cache.
+ * Always writes to L1 (in-process) for instant subsequent reads.
+ * When Redis is configured, also persists to L2 (fire-and-forget to avoid blocking).
  */
 export async function cacheSet<T>(
   key: string,
   value: T,
-  ttlSeconds: number = 300 // Default 5 minutes
+  ttlSeconds: number = 300
 ): Promise<void> {
-  const useRedis = isRedisConfigured()
+  // L1: always write to in-process memory (capped to L1_MAX_TTL_MS)
+  memoryCache.set(key, {
+    value,
+    expiresAt: Date.now() + Math.min(ttlSeconds * 1000, L1_MAX_TTL_MS),
+  })
 
+  const useRedis = isRedisConfigured()
   if (useRedis) {
     await redisSet(key, value, ttlSeconds)
-    return
   }
-
-  // In-memory fallback
-  const entry: CacheEntry<T> = {
-    value,
-    expiresAt: Date.now() + ttlSeconds * 1000,
-  }
-
-  memoryCache.set(key, entry)
 }
 
 /**
- * Delete a specific key from cache
+ * Delete a specific key from cache (both L1 and L2)
  */
 export async function cacheDelete(key: string): Promise<void> {
-  const useRedis = isRedisConfigured()
-
-  if (useRedis) {
-    await redisDel(key)
-    return
-  }
-
-  // In-memory fallback
   memoryCache.delete(key)
+
+  if (isRedisConfigured()) {
+    await redisDel(key)
+  }
 }
 
 /**
- * Delete all keys matching a pattern (prefix-based)
+ * Delete all keys matching a pattern (prefix-based) from both L1 and L2
  */
 export async function cacheDeletePattern(pattern: string): Promise<void> {
-  const useRedis = isRedisConfigured()
-
-  if (useRedis) {
-    // Redis uses glob-style patterns
-    await redisDeletePattern(`${pattern}*`)
-    return
-  }
-
-  // In-memory fallback
+  // L1: clear matching in-memory entries
   for (const key of memoryCache.keys()) {
     if (key.startsWith(pattern)) {
       memoryCache.delete(key)
     }
   }
+
+  if (isRedisConfigured()) {
+    await redisDeletePattern(`${pattern}*`)
+  }
 }
 
 /**
- * Clear all cache entries
+ * Clear all cache entries (both L1 and L2)
  */
 export async function cacheClear(): Promise<void> {
-  const useRedis = isRedisConfigured()
-
-  if (useRedis) {
-    await redisFlush()
-    return
-  }
-
-  // In-memory fallback
   memoryCache.clear()
+
+  if (isRedisConfigured()) {
+    await redisFlush()
+  }
 }
 
 // ============================================================================

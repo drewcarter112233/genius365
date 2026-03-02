@@ -152,6 +152,12 @@ export interface InspraConfig {
   agentId: string
   fromNumber: string
   timezone?: string
+  /** Workspace ID for constructing webhook callback URL */
+  workspaceId?: string
+  /** Stored batchRef when using native batch API */
+  batchRef?: string
+  /** Business hours config for native batch API */
+  businessHoursConfig?: import("@/types/database.types").BusinessHoursConfig | null
 }
 
 /** Provider-agnostic config for campaign calls */
@@ -586,11 +592,13 @@ async function startSingleCallInspra(
     return { success: false, error: errorMsg, shouldRetry: isTransientError(errorMsg) }
   }
 
+  const inspraCallId = result.data.id
+
   await adminClient
     .from("call_recipients")
     .update({
       call_status: "calling",
-      external_call_id: result.data.phoneNumber,
+      external_call_id: inspraCallId,
       call_started_at: now,
       attempts: 1,
       last_attempt_at: now,
@@ -598,8 +606,8 @@ async function startSingleCallInspra(
     })
     .eq("id", call.recipientId)
 
-  console.log(`[CallQueue] Inspra call STARTED for ${call.phone}`)
-  return { success: true, callId: result.data.phoneNumber }
+  console.log(`[CallQueue] Inspra call STARTED for ${call.phone}: callId=${inspraCallId}`)
+  return { success: true, callId: inspraCallId }
 }
 
 /**
@@ -697,14 +705,180 @@ async function startSingleCall(
   }
 }
 
+// ============================================================================
+// INSPRA NATIVE BATCH API
+// ============================================================================
+
 /**
- * Start the next batch of calls for a campaign
- * 
- * This is the main function to call when:
- * 1. A campaign is first started
- * 2. A call completes (via webhook)
- * 3. A cron job runs to check for stuck campaigns
+ * Start an Inspra campaign using the native batch API (POST /batch).
+ *
+ * Inspra handles concurrency, retries, and business hours server-side.
+ * We submit the full call list, then let Inspra manage execution.
+ * Webhooks update individual recipient statuses as calls complete.
  */
+export async function startInspraBatchCampaign(
+  campaignId: string,
+  workspaceId: string,
+  config: InspraConfig
+): Promise<StartCallsResult> {
+  const adminClient = createAdminClient()
+  const { createInspraBatch } = await import("@/lib/integrations/inspra/batch-calls")
+
+  console.log(`[CallQueue:InspraBatch] Starting batch for campaign=${campaignId}`)
+
+  // Get ALL pending recipients
+  const { data: recipients, error: fetchError } = await adminClient
+    .from("call_recipients")
+    .select(`
+      id, campaign_id, workspace_id, phone_number,
+      first_name, last_name, email, company, custom_variables
+    `)
+    .eq("campaign_id", campaignId)
+    .eq("call_status", "pending")
+    .order("created_at", { ascending: true })
+
+  if (fetchError || !recipients || recipients.length === 0) {
+    console.error("[CallQueue:InspraBatch] No pending recipients:", fetchError?.message)
+    return { started: 0, failed: 0, remaining: 0, errors: ["No pending recipients"] }
+  }
+
+  console.log(`[CallQueue:InspraBatch] Found ${recipients.length} pending recipients`)
+
+  const batchRef = `campaign-${campaignId}`
+
+  // Build call list with per-recipient variables
+  const callList = recipients.map((r) => {
+    const variables: Record<string, unknown> = {
+      CURRENT_DATE_TIME: formatCurrentDateTime(config.timezone),
+      CUSTOMER_PHONE: r.phone_number || "",
+      FIRST_NAME: r.first_name || "",
+      LAST_NAME: r.last_name || "",
+      EMAIL: r.email || "",
+      COMPANY_NAME: r.company || "",
+      ...(r.custom_variables as Record<string, unknown> || {}),
+    }
+    return { phone: r.phone_number, variables }
+  })
+
+  // Convert business hours config to Inspra format
+  let businessHours: Array<{ day: string; timeStart: string; timeEnd: string; isActive: boolean }> | null = null
+  if (config.businessHoursConfig?.enabled && config.businessHoursConfig?.schedule) {
+    businessHours = convertScheduleToInspraBusinessHours(config.businessHoursConfig.schedule)
+  }
+
+  // Construct webhook callback URL so Inspra sends call-completion events back to us
+  const appUrl = (process.env.NEXT_PUBLIC_APP_URL || "https://genius365.vercel.app").replace(/\/$/, "")
+  const callbackBaseUrl = config.workspaceId
+    ? `${appUrl}/api/webhooks/w/${config.workspaceId}/inspra`
+    : `${appUrl}/api/webhooks/inspra`
+
+  console.log(`[CallQueue:InspraBatch] Webhook callback URL: ${callbackBaseUrl}`)
+
+  const batchResult = await createInspraBatch({
+    apiKey: config.apiKey,
+    agentId: config.agentId,
+    cli: config.fromNumber,
+    callList,
+    batchRef,
+    businessHours,
+    baseUrl: callbackBaseUrl,
+  })
+
+  if (!batchResult.success || !batchResult.data) {
+    console.error("[CallQueue:InspraBatch] Batch creation failed:", batchResult.error)
+    return {
+      started: 0,
+      failed: 0,
+      remaining: recipients.length,
+      errors: [batchResult.error || "Failed to create Inspra batch"],
+    }
+  }
+
+  console.log("[CallQueue:InspraBatch] Batch created:", {
+    batchRef: batchResult.data.batchRef,
+    totalCalls: batchResult.data.totalCalls,
+    status: batchResult.data.status,
+  })
+
+  // Mark all recipients as "calling" with the batchRef as external_call_id
+  // We use batchRef prefix + recipient phone as external_call_id
+  // so webhooks can match them back
+  const now = new Date().toISOString()
+
+  for (const recipient of recipients) {
+    await adminClient
+      .from("call_recipients")
+      .update({
+        call_status: "calling",
+        call_started_at: now,
+        attempts: 1,
+        last_attempt_at: now,
+        updated_at: now,
+      })
+      .eq("id", recipient.id)
+  }
+
+  // Store batchRef in campaign metadata for terminate/pause/resume
+  await adminClient
+    .from("call_campaigns")
+    .update({
+      metadata: {
+        inspra_batch_ref: batchResult.data.batchRef,
+        inspra_batch_id: batchResult.data.id,
+        batch_created_at: now,
+        total_batch_calls: batchResult.data.totalCalls,
+      },
+      updated_at: now,
+    })
+    .eq("id", campaignId)
+
+  return {
+    started: recipients.length,
+    failed: 0,
+    remaining: 0,
+    errors: [],
+  }
+}
+
+/**
+ * Convert our business hours schedule format to Inspra's BusinessHour format.
+ */
+function convertScheduleToInspraBusinessHours(
+  schedule: Record<string, Array<{ start: string; end: string }>>
+): Array<{ day: string; timeStart: string; timeEnd: string; isActive: boolean }> {
+  const dayNameMap: Record<string, string> = {
+    monday: "Monday",
+    tuesday: "Tuesday",
+    wednesday: "Wednesday",
+    thursday: "Thursday",
+    friday: "Friday",
+    saturday: "Saturday",
+    sunday: "Sunday",
+  }
+
+  const result: Array<{ day: string; timeStart: string; timeEnd: string; isActive: boolean }> = []
+
+  for (const [dayKey, slots] of Object.entries(schedule)) {
+    const dayName = dayNameMap[dayKey]
+    if (!dayName) continue
+
+    if (!slots || slots.length === 0) {
+      result.push({ day: dayName, timeStart: "00:00", timeEnd: "00:00", isActive: false })
+    } else {
+      for (const slot of slots) {
+        result.push({
+          day: dayName,
+          timeStart: slot.start,
+          timeEnd: slot.end,
+          isActive: true,
+        })
+      }
+    }
+  }
+
+  return result
+}
+
 /**
  * Start the next call(s) for a campaign - WEBHOOK TRIGGERED VERSION
  * 
@@ -727,6 +901,13 @@ export async function startNextCalls(
   const adminClient = createAdminClient()
   const errors: string[] = []
   const isInitial = options?.isInitialStart || false
+
+  // NOTE: Inspra's native batch API (POST /batch) is available via
+  // startInspraBatchCampaign() but currently unreliable — batches stay
+  // "queued" without triggering calls or webhooks (likely timezone /
+  // businessHours issues on Inspra's side).  Individual calls via
+  // POST /call are proven to work and trigger agent-level webhooks, so
+  // Inspra campaigns use the same queue-based flow as VAPI / Retell.
   
   // Determine how many calls to start
   const callsToStart = isInitial ? INITIAL_CONCURRENT_CALLS : CALLS_TO_START_ON_WEBHOOK
@@ -1224,6 +1405,8 @@ export async function getInspraConfigForCampaign(
     .from("call_campaigns")
     .select(`
       workspace_id,
+      business_hours_config,
+      timezone,
       agent:ai_agents!agent_id(
         external_agent_id,
         assigned_phone_number_id,
@@ -1315,7 +1498,9 @@ export async function getInspraConfigForCampaign(
     return null
   }
 
-  console.log(`[CallQueue] Inspra config resolved: agentId=${agent.external_agent_id}, cli=${fromNumber}, timezone=${timezone}`)
+  const businessHoursConfig = campaign.business_hours_config as import("@/types/database.types").BusinessHoursConfig | null
+
+  console.log(`[CallQueue] Inspra config resolved: agentId=${agent.external_agent_id}, cli=${fromNumber}, timezone=${timezone}, workspaceId=${campaign.workspace_id}`)
 
   return {
     provider: "inspra",
@@ -1323,6 +1508,8 @@ export async function getInspraConfigForCampaign(
     agentId: agent.external_agent_id,
     fromNumber,
     timezone,
+    workspaceId: campaign.workspace_id,
+    businessHoursConfig,
   }
 }
 

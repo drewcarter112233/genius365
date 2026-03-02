@@ -485,6 +485,8 @@ async function handleInspraCallCompleted(
   await handleCampaignCallEnded(campaignCallId, workspaceId, {
     callStatus: mappedStatus === "completed" ? "completed" : "failed",
     durationSeconds,
+    customerPhone,
+    batchRef: batchRef || undefined,
   })
 
   // =========================================================================
@@ -773,6 +775,8 @@ async function handleCallEnded(
   await handleCampaignCallEnded(call.id, workspaceId, {
     callStatus: call.status || "ended",
     durationSeconds: durationSeconds,
+    customerPhone: call.customerPhone || undefined,
+    batchRef: call.batchId || undefined,
   })
 
   // CRM webhook forwarding
@@ -995,6 +999,8 @@ async function recalculateAgentStats(
 interface CampaignCallOutcome {
   callStatus: string
   durationSeconds: number
+  customerPhone?: string
+  batchRef?: string
 }
 
 async function handleCampaignCallEnded(
@@ -1006,16 +1012,86 @@ async function handleCampaignCallEnded(
     const { createAdminClient } = await import("@/lib/supabase/admin")
     const supabase = createAdminClient()
 
-    const { data: recipient, error: findError } = await supabase
+    // Try finding recipient by external_call_id (for single-call campaigns)
+    let recipient: { id: string; campaign_id: string } | null = null
+
+    const { data: found, error: findError } = await supabase
       .from("call_recipients")
       .select("id, campaign_id")
       .eq("external_call_id", callId)
       .single()
 
-    if (findError || !recipient) {
+    if (!findError && found) {
+      recipient = found
+    }
+
+    // Batch campaign fallback: match by customer phone within the batch campaign
+    // For batch campaigns, batchRef is "campaign-{campaignId}" and recipients
+    // don't have individual external_call_id values
+    if (!recipient && outcome.batchRef?.startsWith("campaign-")) {
+      const campaignId = outcome.batchRef.replace("campaign-", "")
+      const customerPhone = outcome.customerPhone
+
+      if (customerPhone) {
+        const normalizedPhone = customerPhone.replace(/[^0-9+]/g, "")
+
+        const { data: batchRecipients } = await supabase
+          .from("call_recipients")
+          .select("id, campaign_id, phone_number")
+          .eq("campaign_id", campaignId)
+          .eq("call_status", "calling")
+          .limit(100)
+
+        if (batchRecipients) {
+          const match = batchRecipients.find((r) => {
+            const rPhone = r.phone_number.replace(/[^0-9+]/g, "")
+            return rPhone === normalizedPhone ||
+              rPhone.endsWith(normalizedPhone.slice(-9)) ||
+              normalizedPhone.endsWith(rPhone.slice(-9))
+          })
+
+          if (match) {
+            recipient = { id: match.id, campaign_id: match.campaign_id }
+            console.log(
+              `[Inspra Webhook] Matched batch recipient by phone: ${match.id} (${customerPhone})`
+            )
+          }
+        }
+      }
+    }
+
+    // General fallback: search by customer phone across active campaigns
+    if (!recipient && outcome.customerPhone) {
+      const normalizedPhone = outcome.customerPhone.replace(/[^0-9+]/g, "")
+
+      const { data: byPhone } = await supabase
+        .from("call_recipients")
+        .select("id, campaign_id, phone_number")
+        .eq("workspace_id", workspaceId)
+        .eq("call_status", "calling")
+        .limit(50)
+
+      if (byPhone) {
+        const match = byPhone.find((r) => {
+          const rPhone = r.phone_number.replace(/[^0-9+]/g, "")
+          return rPhone === normalizedPhone ||
+            rPhone.endsWith(normalizedPhone.slice(-9)) ||
+            normalizedPhone.endsWith(rPhone.slice(-9))
+        })
+
+        if (match) {
+          recipient = { id: match.id, campaign_id: match.campaign_id }
+          console.log(
+            `[Inspra Webhook] Found campaign recipient by phone fallback: ${match.id}`
+          )
+        }
+      }
+    }
+
+    if (!recipient) {
       if (findError?.code !== "PGRST116") {
         console.log(
-          `[Inspra Webhook] No campaign recipient found for call ${callId}`
+          `[Inspra Webhook] No campaign recipient found for call ${callId} (batchRef: ${outcome.batchRef}, phone: ${outcome.customerPhone})`
         )
       }
       return
@@ -1108,6 +1184,36 @@ async function handleCampaignCallEnded(
             updated_at: new Date().toISOString(),
           })
           .eq("id", recipient.campaign_id)
+      }
+      return
+    }
+
+    // Trigger next call in the webhook chain (1-for-1 replacement)
+    if (campaign.status === "active" && remainingCount > 0) {
+      try {
+        const { getProviderConfigForCampaign, startNextCalls } = await import(
+          "@/lib/campaigns/call-queue-manager"
+        )
+
+        const providerConfig = await getProviderConfigForCampaign(
+          recipient.campaign_id
+        )
+
+        if (providerConfig) {
+          console.log(
+            `[Inspra Webhook] Triggering next call for campaign ${recipient.campaign_id} (${remainingCount} remaining)`
+          )
+          await startNextCalls(
+            recipient.campaign_id,
+            workspaceId,
+            providerConfig
+          )
+        }
+      } catch (chainError) {
+        console.error(
+          "[Inspra Webhook] Error triggering next call:",
+          chainError
+        )
       }
     }
   } catch (error) {

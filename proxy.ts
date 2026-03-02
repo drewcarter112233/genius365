@@ -9,7 +9,7 @@ const PARTNER_CACHE_TTL = 60 * 1000
 const PARTNER_CACHE_NEGATIVE_TTL = 15 * 1000
 
 const isDev = process.env.NODE_ENV === "development"
-const PROXY_QUERY_TIMEOUT_MS = isDev ? 4000 : 8000
+const PROXY_QUERY_TIMEOUT_MS = isDev ? 3000 : 8000
 
 // Singleton Supabase admin client for proxy (avoids re-creating per request)
 let _proxySupabaseClient: SupabaseClient | null = null

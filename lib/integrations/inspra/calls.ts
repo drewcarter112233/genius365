@@ -16,8 +16,7 @@ import type {
 // CONFIGURATION
 // ============================================================================
 
-const INSPRA_BASE_URL =
-  process.env.INSPRA_API_BASE_URL || "https://api.inspra.ai"
+const INSPRA_BASE_URL = "https://api.inspra.ai"
 
 // ============================================================================
 // TYPES
@@ -74,7 +73,7 @@ function normalizeToE164(phoneNumber: string): string {
 // ============================================================================
 
 export async function createInspraOutboundCall(
-  params: InspraOutboundCallParams
+  params: InspraOutboundCallParams,
 ): Promise<InspraOutboundCallResponse> {
   const { apiKey, agentId, cli, phone, variables, batchRef } = params
 
@@ -118,11 +117,7 @@ export async function createInspraOutboundCall(
       } catch {
         errorData = { message: errorText || `HTTP ${response.status}` }
       }
-      console.error(
-        "[InspraCalls] Create outbound call error:",
-        response.status,
-        errorData
-      )
+      console.error("[InspraCalls] Create outbound call error:", response.status, errorData)
       return {
         success: false,
         error:
@@ -179,10 +174,7 @@ export async function createInspraOutboundCall(
     console.error("[InspraCalls] Create outbound call exception:", error)
     return {
       success: false,
-      error:
-        error instanceof Error
-          ? error.message
-          : "Unknown error creating outbound call",
+      error: error instanceof Error ? error.message : "Unknown error creating outbound call",
     }
   }
 }
@@ -215,16 +207,10 @@ export async function getInspraCallDetails(params: {
       } catch {
         errorData = { message: errorText || `HTTP ${response.status}` }
       }
-      console.error(
-        "[InspraCalls] Get call error:",
-        response.status,
-        errorData
-      )
+      console.error("[InspraCalls] Get call error:", response.status, errorData)
       return {
         success: false,
-        error:
-          (errorData.message as string) ||
-          `Inspra API error: ${response.status}`,
+        error: (errorData.message as string) || `Inspra API error: ${response.status}`,
       }
     }
 
@@ -245,10 +231,7 @@ export async function getInspraCallDetails(params: {
     console.error("[InspraCalls] Get call exception:", error)
     return {
       success: false,
-      error:
-        error instanceof Error
-          ? error.message
-          : "Unknown error fetching call details",
+      error: error instanceof Error ? error.message : "Unknown error fetching call details",
     }
   }
 }
@@ -264,7 +247,7 @@ export interface InspraListCallsParams {
 }
 
 export async function listInspraCalls(
-  params: InspraListCallsParams
+  params: InspraListCallsParams,
 ): Promise<InspraListCallsResponse> {
   const { apiKey, agentId, limit = 100 } = params
 
@@ -275,15 +258,12 @@ export async function listInspraCalls(
       queryParams.set("agentId", agentId)
     }
 
-    const response = await fetch(
-      `${INSPRA_BASE_URL}/call?${queryParams.toString()}`,
-      {
-        method: "GET",
-        headers: {
-          Authorization: `Bearer ${apiKey}`,
-        },
-      }
-    )
+    const response = await fetch(`${INSPRA_BASE_URL}/call?${queryParams.toString()}`, {
+      method: "GET",
+      headers: {
+        Authorization: `Bearer ${apiKey}`,
+      },
+    })
 
     if (!response.ok) {
       const errorText = await response.text()
@@ -293,16 +273,10 @@ export async function listInspraCalls(
       } catch {
         errorData = { message: errorText || `HTTP ${response.status}` }
       }
-      console.error(
-        "[InspraCalls] List calls error:",
-        response.status,
-        errorData
-      )
+      console.error("[InspraCalls] List calls error:", response.status, errorData)
       return {
         success: false,
-        error:
-          (errorData.message as string) ||
-          `Inspra API error: ${response.status}`,
+        error: (errorData.message as string) || `Inspra API error: ${response.status}`,
       }
     }
 
@@ -314,10 +288,7 @@ export async function listInspraCalls(
     console.error("[InspraCalls] List calls exception:", error)
     return {
       success: false,
-      error:
-        error instanceof Error
-          ? error.message
-          : "Unknown error listing calls",
+      error: error instanceof Error ? error.message : "Unknown error listing calls",
     }
   }
 }
@@ -335,10 +306,7 @@ export async function pollInspraCallUntilReady(params: {
   const { apiKey, callId, maxAttempts = 10, delayMs = 2000 } = params
 
   for (let attempt = 1; attempt <= maxAttempts; attempt++) {
-    console.log(
-      `[InspraCalls] Poll attempt ${attempt}/${maxAttempts} for call:`,
-      callId
-    )
+    console.log(`[InspraCalls] Poll attempt ${attempt}/${maxAttempts} for call:`, callId)
 
     const result = await getInspraCallDetails({ apiKey, callId })
 
@@ -355,11 +323,7 @@ export async function pollInspraCallUntilReady(params: {
     const terminalStatuses = ["completed", "ended", "failed", "error", "no-answer"]
     if (terminalStatuses.includes(call.status || "")) {
       if (call.transcript !== undefined || call.duration !== undefined) {
-        console.log(
-          "[InspraCalls] Call data ready after",
-          attempt,
-          "attempts"
-        )
+        console.log("[InspraCalls] Call data ready after", attempt, "attempts")
         return result
       }
     }
@@ -380,7 +344,7 @@ export async function pollInspraCallUntilReady(params: {
 export function mapInspraCallToConversation(
   call: InspraCallLog,
   workspaceId: string,
-  agentId: string
+  agentId: string,
 ): ConversationInsertData {
   const statusMap: Record<string, ConversationInsertData["status"]> = {
     queued: "initiated",
@@ -421,15 +385,14 @@ export function mapInspraCallToConversation(
   const sentiment = (() => {
     if (!call.callAnalysis?.customerSentiments) return null
     const sentiments = call.callAnalysis.customerSentiments
-    if (sentiments.some((s) => s.toLowerCase().includes("positive")))
-      return "positive"
-    if (sentiments.some((s) => s.toLowerCase().includes("negative")))
-      return "negative"
+    if (sentiments.some((s) => s.toLowerCase().includes("positive"))) return "positive"
+    if (sentiments.some((s) => s.toLowerCase().includes("negative"))) return "negative"
     return "neutral"
   })()
 
-  const direction: "inbound" | "outbound" =
-    call.type?.toLowerCase().includes("inbound") ? "inbound" : "outbound"
+  const direction: "inbound" | "outbound" = call.type?.toLowerCase().includes("inbound")
+    ? "inbound"
+    : "outbound"
 
   return {
     external_id: call.id || "",

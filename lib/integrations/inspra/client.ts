@@ -1,9 +1,9 @@
 /**
  * Inspra Outbound API Client
- * 
+ *
  * Handles communication with Inspra's batch calling API.
  * For testing, set INSPRA_OUTBOUND_API_URL to your webhook.site URL.
- * 
+ *
  * API Endpoints:
  * - POST /load-json - Load a batch of outbound calls
  * - POST /pause-batch - Pause an existing batch
@@ -18,7 +18,7 @@ import type { BusinessHoursConfig, DayOfWeek } from "@/types/database.types"
 // ============================================================================
 
 // Default to webhook.site for testing - replace with actual Inspra URL in production
-const INSPRA_API_BASE_URL = process.env.INSPRA_OUTBOUND_API_URL || "https://webhook.site/your-uuid-here"
+const INSPRA_API_BASE_URL = "https://api.inspra.ai"
 const INSPRA_API_KEY = process.env.INSPRA_API_KEY || ""
 
 // ============================================================================
@@ -31,14 +31,14 @@ export interface InspraCallListItem {
 }
 
 export interface InspraLoadJsonPayload {
-  agentId: string           // VAPI external_agent_id
-  workspaceId: string       // Our workspace ID
-  batchRef: string          // Unique batch reference (campaign-{id})
-  cli: string               // Caller ID (outbound phone number)
+  agentId: string // VAPI external_agent_id
+  workspaceId: string // Our workspace ID
+  batchRef: string // Unique batch reference (campaign-{id})
+  cli: string // Caller ID (outbound phone number)
   callList: InspraCallListItem[]
-  nbf: string               // Not before (ISO date) - when calls can start
-  exp: string               // Expiry (ISO date) - when batch expires
-  blockRules: string[]      // Business hours block rules ["Mon-Fri|0800-1800"]
+  nbf: string // Not before (ISO date) - when calls can start
+  exp: string // Expiry (ISO date) - when batch expires
+  blockRules: string[] // Business hours block rules ["Mon-Fri|0800-1800"]
 }
 
 export interface InspraBatchPayload {
@@ -81,21 +81,29 @@ const DAY_MAP: Record<DayOfWeek, string> = {
 }
 
 const DAY_ORDER: DayOfWeek[] = [
-  "monday", "tuesday", "wednesday", "thursday", "friday", "saturday", "sunday"
+  "monday",
+  "tuesday",
+  "wednesday",
+  "thursday",
+  "friday",
+  "saturday",
+  "sunday",
 ]
 
 /**
  * Convert business hours config to Inspra block rules format
  * Block rules define when calls CANNOT be made
  * Format: "Day|HHMM-HHMM" or "Day-Day|HHMM-HHMM"
- * 
+ *
  * Example: If business hours are Mon-Fri 9AM-5PM:
  * - Block Mon|0000-0900 (before 9AM)
  * - Block Mon|1700-2359 (after 5PM)
  * - Block Sat|0000-2359 (all day)
  * - Block Sun|0000-2359 (all day)
  */
-export function convertBusinessHoursToBlockRules(config: BusinessHoursConfig | null | undefined): string[] {
+export function convertBusinessHoursToBlockRules(
+  config: BusinessHoursConfig | null | undefined,
+): string[] {
   if (!config || !config.enabled) {
     return [] // No restrictions
   }
@@ -149,12 +157,9 @@ export function convertBusinessHoursToBlockRules(config: BusinessHoursConfig | n
 // API CLIENT
 // ============================================================================
 
-async function callInspraApi(
-  endpoint: string,
-  payload: unknown
-): Promise<InspraApiResponse> {
+async function callInspraApi(endpoint: string, payload: unknown): Promise<InspraApiResponse> {
   const url = `${INSPRA_API_BASE_URL}${endpoint}`
-  
+
   console.log(`[InspraClient] Calling ${endpoint}`)
   console.log(`[InspraClient] URL: ${url}`)
   console.log(`[InspraClient] Payload:`, JSON.stringify(payload, null, 2))
@@ -180,7 +185,7 @@ async function callInspraApi(
     // Try to parse response body
     let responseData: unknown = null
     const contentType = response.headers.get("content-type")
-    
+
     if (contentType?.includes("application/json")) {
       try {
         responseData = await response.json()
@@ -287,7 +292,7 @@ export interface CampaignData {
 }
 
 export interface RecipientData {
-  id?: string  // Database ID for tracking call results
+  id?: string // Database ID for tracking call results
   phone_number: string
   first_name?: string | null
   last_name?: string | null
@@ -304,7 +309,7 @@ export interface RecipientData {
 
 /**
  * Build Inspra /load-json payload from campaign and recipients
- * 
+ *
  * @param campaign - Campaign data
  * @param recipients - List of recipients
  * @param options.startNow - If true, sets NBF to NOW (used when "Start Now" is clicked)
@@ -315,10 +320,10 @@ export interface RecipientData {
 export function buildLoadJsonPayload(
   campaign: CampaignData,
   recipients: RecipientData[],
-  options: { startNow?: boolean } = {}
+  options: { startNow?: boolean } = {},
 ): InspraLoadJsonPayload {
   const { startNow = false } = options
-  
+
   // Calculate NBF (not before) and EXP (expiry)
   const now = new Date()
   let nbf: Date
@@ -380,12 +385,9 @@ export function buildLoadJsonPayload(
  * Build payload for starting a campaign (updating NBF to now)
  * This would be used if Inspra has an endpoint to update batch timing
  */
-export function buildStartPayload(
-  campaign: CampaignData
-): { batchRef: string; nbf: string } {
+export function buildStartPayload(campaign: CampaignData): { batchRef: string; nbf: string } {
   return {
     batchRef: `campaign-${campaign.id}`,
     nbf: new Date().toISOString(), // Start now
   }
 }
-
