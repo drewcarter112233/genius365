@@ -39,6 +39,7 @@ import { createRetellOutboundCall } from "@/lib/integrations/retell/calls"
 import { format } from "date-fns"
 // @ts-ignore - date-fns-tz doesn't have proper type declarations
 import { toZonedTime, format as formatTz } from "date-fns-tz"
+import type { BusinessHoursSchedule } from "@/types/database.types"
 
 // ============================================================================
 // CONFIGURATION
@@ -844,7 +845,7 @@ export async function startInspraBatchCampaign(
  * Convert our business hours schedule format to Inspra's BusinessHour format.
  */
 function convertScheduleToInspraBusinessHours(
-  schedule: Record<string, Array<{ start: string; end: string }>>
+  schedule: BusinessHoursSchedule
 ): Array<{ day: string; timeStart: string; timeEnd: string; isActive: boolean }> {
   const dayNameMap: Record<string, string> = {
     monday: "Monday",
@@ -859,13 +860,14 @@ function convertScheduleToInspraBusinessHours(
   const result: Array<{ day: string; timeStart: string; timeEnd: string; isActive: boolean }> = []
 
   for (const [dayKey, slots] of Object.entries(schedule)) {
-    const dayName = dayNameMap[dayKey]
+    const dayName = dayNameMap[dayKey.toLowerCase()]
     if (!dayName) continue
 
-    if (!slots || slots.length === 0) {
+    const slotsArray = slots as any[]
+    if (!slotsArray || slotsArray.length === 0) {
       result.push({ day: dayName, timeStart: "00:00", timeEnd: "00:00", isActive: false })
     } else {
-      for (const slot of slots) {
+      for (const slot of slotsArray) {
         result.push({
           day: dayName,
           timeStart: slot.start,

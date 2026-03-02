@@ -419,8 +419,8 @@ async function handleCallAnalyzed(payload: RetellCallEvent, workspaceId: string)
       summary: call.call_analysis.call_summary || conversation.summary,
       sentiment: sentiment,
       // New post-call analysis columns
-      structuredData: customAnalysisData != null ? (customAnalysisData as Prisma.InputJsonValue) : Prisma.DbNull,
-      analysisData: analysisData as Prisma.InputJsonValue,
+      structuredData: customAnalysisData != null ? (customAnalysisData as any) : Prisma.DbNull,
+      analysisData: analysisData as any,
       callSuccessful: call.call_analysis.call_successful ?? null,
       // Keep metadata for backwards compatibility
       metadata: {
@@ -428,10 +428,10 @@ async function handleCallAnalyzed(payload: RetellCallEvent, workspaceId: string)
         retell_analysis: {
           call_successful: call.call_analysis.call_successful,
           in_voicemail: call.call_analysis.in_voicemail,
-          custom_data: customAnalysisData as Prisma.InputJsonValue | undefined,
+          custom_data: customAnalysisData as any,
         },
-      } as Prisma.InputJsonValue,
-    },
+      } as any,
+    } as any,
   })
 
   console.log(`[Retell Webhook] Updated conversation ${conversation.id} with analysis`)
